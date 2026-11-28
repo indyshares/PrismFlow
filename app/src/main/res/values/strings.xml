@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">PrismFlow</string>
+    <string name="nav_capture">Grab</string>
+    <string name="nav_queue">Queue</string>
+    <string name="nav_library">Library</string>
+    <string name="nav_engine">Engine</string>
+    <string name="hero_title">Universal Media Engine</string>
+    <string name="hero_subtitle">Open-source yt-dlp + FFmpeg + aria2c with memory-guarded 100-item queue</string>
+    <string name="url_input_hint">Paste video or batch links (YouTube, Shorts, Live, TikTok, FB/IG Reels…)</string>
+    <string name="action_paste">Paste</string>
+    <string name="action_analyze">Analyze</string>
+    <string name="action_add_queue">Add to Queue</string>
+    <string name="action_pause_all">Pause All</string>
+    <string name="action_resume_all">Resume All</string>
+    <string name="action_clear_done">Clear Done</string>
+    <string name="notif_channel_downloads_name">Active Downloads</string>
+    <string name="notif_channel_downloads_desc">Progress and queue status for media downloads</string>
+</resources>

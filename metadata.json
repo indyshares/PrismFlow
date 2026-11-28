@@ -1,0 +1,6 @@
+{
+  "name": "PrismFlow",
+  "description": "Open-source multi-platform video and audio downloader with full codec support and memory-adaptive 100-item download queue.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
