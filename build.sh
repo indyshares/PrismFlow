@@ -5,13 +5,26 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
 MODE="${1:-debug}"
+GRADLE_CMD=""
 
 if command -v gradle >/dev/null 2>&1; then
   GRADLE_CMD="gradle"
 elif [ -x "./gradlew" ]; then
   GRADLE_CMD="./gradlew"
 else
-  echo "Error: Neither 'gradle' nor './gradlew' was found. Install Gradle or initialize Gradle Wrapper." >&2
+  # Check cached Gradle distributions (e.g. from Android Studio)
+  FOUND_CACHED=$(find "$HOME/.gradle/wrapper/dists" -type f -name "gradle" 2>/dev/null | head -n 1 || true)
+  if [ -n "$FOUND_CACHED" ] && [ -x "$FOUND_CACHED" ]; then
+    GRADLE_CMD="$FOUND_CACHED"
+  fi
+fi
+
+if [ -z "$GRADLE_CMD" ]; then
+  echo "==============================================================" >&2
+  echo "[PrismFlow] Gradle was not found on this machine." >&2
+  echo "1. Open this folder in Android Studio -> Build -> Build APK(s)" >&2
+  echo "2. Or install Gradle (brew install gradle / sdk install gradle)" >&2
+  echo "==============================================================" >&2
   exit 1
 fi
 
