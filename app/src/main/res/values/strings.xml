@@ -15,4 +15,5 @@
     <string name="action_clear_done">Clear Done</string>
     <string name="notif_channel_downloads_name">Active Downloads</string>
     <string name="notif_channel_downloads_desc">Progress and queue status for media downloads</string>
+    <string name="developed_by_indyshares">Developed by IndyShares</string>
 </resources>

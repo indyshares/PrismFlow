@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -27,8 +28,6 @@ import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,7 +36,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -52,10 +50,14 @@ import com.example.data.db.DownloadEntity
 import com.example.data.model.DownloadStatus
 import com.example.data.model.MemoryTelemetry
 import com.example.data.model.formatDuration
+import com.example.ui.components.LiquidGlassCard
+import com.example.ui.components.LiquidGradientButton
+import com.example.ui.components.LiquidProgressTrack
 import com.example.ui.components.MemoryTelemetryCard
 import com.example.ui.components.PlatformBadge
 import com.example.ui.theme.AmberWarn
 import com.example.ui.theme.CoralError
+import com.example.ui.theme.LocalLiquidExtras
 import com.example.ui.theme.MintActive
 import com.example.ui.theme.SignalCyan
 
@@ -76,12 +78,14 @@ fun QueueScreen(
     onGoToCapture: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val extras = LocalLiquidExtras.current
+
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 760.dp),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -97,10 +101,13 @@ fun QueueScreen(
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         OutlinedButton(
                             onClick = onPauseAll,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, extras.specularTop),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -113,6 +120,7 @@ fun QueueScreen(
 
                         FilledTonalButton(
                             onClick = onResumeAll,
+                            shape = RoundedCornerShape(999.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -124,16 +132,22 @@ fun QueueScreen(
                         }
 
                         if (queueItems.any { it.status == DownloadStatus.FAILED || it.status == DownloadStatus.CANCELLED }) {
-                            IconButton(
-                                onClick = onClearFailed,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("clear_failed_button")
+                            Surface(
+                                shape = CircleShape,
+                                color = extras.glassContainer,
+                                border = BorderStroke(1.dp, extras.specularBottom)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CleaningServices,
-                                    contentDescription = "Clear failed downloads"
-                                )
+                                IconButton(
+                                    onClick = onClearFailed,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("clear_failed_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CleaningServices,
+                                        contentDescription = "Clear failed downloads"
+                                    )
+                                }
                             }
                         }
                     }
@@ -155,8 +169,6 @@ fun QueueScreen(
                     )
                 }
             }
-
-            item { Spacer(Modifier.height(16.dp)) }
         }
     }
 }
@@ -180,182 +192,150 @@ private fun QueueItemCard(
         label = "queue_status_color"
     )
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    LiquidGlassCard(
+        cornerRadius = 22.dp,
+        highlightAccent = statusColor,
+        contentPadding = PaddingValues(14.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Box(
+                modifier = Modifier
+                    .size(76.dp, 56.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(72.dp, 54.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                    contentAlignment = Alignment.Center
+                if (!item.thumbnailUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = item.thumbnailUrl,
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    PlatformBadge(platform = item.platform)
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (!item.thumbnailUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = item.thumbnailUrl,
-                            contentDescription = item.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
+                    PlatformBadge(platform = item.platform)
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.45f)
+                    ) {
+                        Text(
+                            text = item.displayCodecLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                    } else {
-                        PlatformBadge(platform = item.platform)
                     }
                 }
 
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        PlatformBadge(platform = item.platform)
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant
-                        ) {
-                            Text(
-                                text = item.displayCodecLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
 
+        if (item.status == DownloadStatus.DOWNLOADING || item.status == DownloadStatus.REMUXING) {
+            LiquidProgressTrack(
+                progress = item.progressPercent / 100f,
+                colorStart = SignalCyan,
+                colorEnd = MintActive,
+                height = 7.dp
+            )
+        } else if (item.status == DownloadStatus.ANALYZING) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(7.dp)
+                    .clip(RoundedCornerShape(999.dp)),
+                color = statusColor,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = buildString {
+                        append(item.statusLine)
+                        if (item.etaSeconds > 0 && item.status == DownloadStatus.DOWNLOADING) {
+                            append(" • ETA ${formatDuration(item.etaSeconds)}")
+                        }
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = statusColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!item.errorMessage.isNullOrBlank()) {
                     Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.titleSmall,
+                        text = item.errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CoralError,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            if (item.status == DownloadStatus.DOWNLOADING || item.status == DownloadStatus.REMUXING) {
-                LinearProgressIndicator(
-                    progress = { (item.progressPercent / 100f).coerceIn(0f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(4.dp)),
-                    color = statusColor,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant
-                )
-            } else if (item.status == DownloadStatus.ANALYZING) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(4.dp)),
-                    color = statusColor,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = buildString {
-                            append(item.statusLine)
-                            if (item.etaSeconds > 0 && item.status == DownloadStatus.DOWNLOADING) {
-                                append(" • ETA ${formatDuration(item.etaSeconds)}")
-                            }
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = statusColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (!item.errorMessage.isNullOrBlank()) {
-                        Text(
-                            text = item.errorMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = CoralError,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (item.status == DownloadStatus.QUEUED) {
+                    IconButton(onClick = onMoveToFront, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowUpward,
+                            contentDescription = "Prioritize to top of queue"
                         )
                     }
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (item.status == DownloadStatus.QUEUED) {
-                        IconButton(
-                            onClick = onMoveToFront,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ArrowUpward,
-                                contentDescription = "Prioritize to top of queue"
-                            )
+                when (item.status) {
+                    DownloadStatus.QUEUED,
+                    DownloadStatus.ANALYZING,
+                    DownloadStatus.DOWNLOADING,
+                    DownloadStatus.REMUXING -> {
+                        IconButton(onClick = onPause, modifier = Modifier.size(48.dp)) {
+                            Icon(imageVector = Icons.Rounded.Pause, contentDescription = "Pause download")
                         }
                     }
+                    DownloadStatus.PAUSED -> {
+                        IconButton(onClick = onResume, modifier = Modifier.size(48.dp)) {
+                            Icon(imageVector = Icons.Rounded.PlayArrow, contentDescription = "Resume download")
+                        }
+                    }
+                    DownloadStatus.FAILED, DownloadStatus.CANCELLED -> {
+                        IconButton(onClick = onResume, modifier = Modifier.size(48.dp)) {
+                            Icon(imageVector = Icons.Rounded.Refresh, contentDescription = "Retry download")
+                        }
+                    }
+                    DownloadStatus.COMPLETED -> Unit
+                }
 
-                    when (item.status) {
-                        DownloadStatus.QUEUED,
-                        DownloadStatus.ANALYZING,
-                        DownloadStatus.DOWNLOADING,
-                        DownloadStatus.REMUXING -> {
-                            IconButton(
-                                onClick = onPause,
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Pause,
-                                    contentDescription = "Pause download"
-                                )
-                            }
-                        }
-                        DownloadStatus.PAUSED -> {
-                            IconButton(
-                                onClick = onResume,
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = "Resume download"
-                                )
-                            }
-                        }
-                        DownloadStatus.FAILED, DownloadStatus.CANCELLED -> {
-                            IconButton(
-                                onClick = onResume,
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "Retry download"
-                                )
-                            }
-                        }
-                        DownloadStatus.COMPLETED -> Unit
-                    }
-
-                    IconButton(
-                        onClick = onCancel,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Remove from queue",
-                            tint = CoralError
-                        )
-                    }
+                IconButton(onClick = onCancel, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Remove from queue",
+                        tint = CoralError
+                    )
                 }
             }
         }
@@ -364,39 +344,46 @@ private fun QueueItemCard(
 
 @Composable
 private fun EmptyQueueCard(onGoToCapture: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    LiquidGlassCard(
+        cornerRadius = 26.dp,
+        highlightAccent = SignalCyan,
+        contentPadding = PaddingValues(26.dp)
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(28.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(
-                imageVector = Icons.Rounded.DownloadForOffline,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(48.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(SignalCyan.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DownloadForOffline,
+                    contentDescription = null,
+                    tint = SignalCyan,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
             Text(
-                text = "Queue is Empty",
+                text = "Queue is Clear",
                 style = MaterialTheme.typography.titleLarge
             )
             Text(
-                text = "Paste up to 100 links from YouTube, Shorts, Live, TikTok, Facebook Reels, or Instagram Reels. Memory Guard dynamically scales worker threads so your device never freezes.",
+                text = "Queue up to 100 links from YouTube, Shorts, Live, TikTok, Facebook Reels, or Instagram Reels. RAM Guard adapts active threads smoothly so your device stays fast.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            TextButton(
+            LiquidGradientButton(
+                text = "Grab Media Links",
                 onClick = onGoToCapture,
-                modifier = Modifier.testTag("empty_queue_grab_cta")
-            ) {
-                Text("Grab Media Links")
-            }
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("empty_queue_grab_cta")
+            )
         }
     }
 }

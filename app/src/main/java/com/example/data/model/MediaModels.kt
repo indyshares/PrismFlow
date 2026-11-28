@@ -56,7 +56,7 @@ enum class AudioContainer(val ext: String, val label: String) {
     MP3("mp3", "MP3"),
     OPUS("opus", "Opus"),
     FLAC("flac", "FLAC"),
-    VORBIS("ogg", "Ogg Vorbis"),
+    VORBIS("vorbis", "Ogg Vorbis"),
     WAV("wav", "WAV")
 }
 

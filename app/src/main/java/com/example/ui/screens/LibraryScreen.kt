@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AudioFile
@@ -26,13 +27,13 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.VideoFile
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,8 +54,10 @@ import com.example.data.db.DownloadEntity
 import com.example.data.model.DownloadMode
 import com.example.data.model.formatBytes
 import com.example.data.model.formatDuration
+import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.PlatformBadge
 import com.example.ui.theme.CoralError
+import com.example.ui.theme.LocalLiquidExtras
 import com.example.ui.theme.MintActive
 import com.example.ui.theme.SignalCyan
 
@@ -67,8 +70,9 @@ fun LibraryScreen(
     onClearAll: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val extras = LocalLiquidExtras.current
     var searchQuery by remember { mutableStateOf("") }
-    var filterTab by remember { mutableStateOf(0) } // 0=All, 1=Video, 2=Audio
+    var filterTab by remember { mutableStateOf(0) }
 
     val filtered = remember(completedItems, searchQuery, filterTab) {
         completedItems.filter { item ->
@@ -90,7 +94,7 @@ fun LibraryScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 760.dp),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -100,6 +104,13 @@ fun LibraryScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("library_search_field"),
+                    shape = RoundedCornerShape(999.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = extras.glassContainer,
+                        unfocusedContainerColor = extras.glassContainer,
+                        focusedBorderColor = SignalCyan,
+                        unfocusedBorderColor = extras.specularBottom
+                    ),
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     placeholder = { Text("Search downloaded video or audio…") },
                     singleLine = true
@@ -116,16 +127,19 @@ fun LibraryScreen(
                         FilterChip(
                             selected = filterTab == 0,
                             onClick = { filterTab = 0 },
+                            shape = RoundedCornerShape(999.dp),
                             label = { Text("All (${completedItems.size})") }
                         )
                         FilterChip(
                             selected = filterTab == 1,
                             onClick = { filterTab = 1 },
+                            shape = RoundedCornerShape(999.dp),
                             label = { Text("Video") }
                         )
                         FilterChip(
                             selected = filterTab == 2,
                             onClick = { filterTab = 2 },
+                            shape = RoundedCornerShape(999.dp),
                             label = { Text("Audio") }
                         )
                     }
@@ -143,24 +157,30 @@ fun LibraryScreen(
 
             if (filtered.isEmpty()) {
                 item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    LiquidGlassCard(
+                        cornerRadius = 26.dp,
+                        highlightAccent = MintActive,
+                        contentPadding = PaddingValues(26.dp)
                     ) {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(28.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.FolderOpen,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(48.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(CircleShape)
+                                    .background(MintActive.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FolderOpen,
+                                    contentDescription = null,
+                                    tint = MintActive,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            }
                             Text("No Saved Media Yet", style = MaterialTheme.typography.titleLarge)
                             Text(
                                 text = "Completed downloads are saved to Downloads/PrismFlow and indexed here for instant playback with Jetpack Media3.",
@@ -180,8 +200,6 @@ fun LibraryScreen(
                     )
                 }
             }
-
-            item { Spacer(Modifier.height(16.dp)) }
         }
     }
 }
@@ -194,114 +212,112 @@ private fun LibraryItemCard(
     onDelete: () -> Unit
 ) {
     val isAudio = item.mode == DownloadMode.AUDIO_ONLY
+    val accent = if (isAudio) MintActive else SignalCyan
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    LiquidGlassCard(
+        cornerRadius = 22.dp,
+        highlightAccent = accent,
+        contentPadding = PaddingValues(14.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Box(
+                modifier = Modifier
+                    .size(78.dp, 58.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(76.dp, 56.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (!item.thumbnailUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = item.thumbnailUrl,
-                            contentDescription = item.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Icon(
-                            imageVector = if (isAudio) Icons.Rounded.AudioFile else Icons.Rounded.VideoFile,
-                            contentDescription = null,
-                            tint = if (isAudio) MintActive else SignalCyan
-                        )
-                    }
-                }
-
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        PlatformBadge(platform = item.platform)
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = (if (isAudio) MintActive else SignalCyan).copy(alpha = 0.14f)
-                        ) {
-                            Text(
-                                text = item.displayCodecLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isAudio) MintActive else SignalCyan,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                if (!item.thumbnailUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = item.thumbnailUrl,
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
                     )
-
-                    Text(
-                        text = buildString {
-                            append(formatBytes(item.fileSizeBytes))
-                            if (item.durationSec > 0) append(" • ${formatDuration(item.durationSec)}")
-                            append(" • Downloads/PrismFlow")
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                } else {
+                    Icon(
+                        imageVector = if (isAudio) Icons.Rounded.AudioFile else Icons.Rounded.VideoFile,
+                        contentDescription = null,
+                        tint = accent
                     )
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = onPlay,
-                    modifier = Modifier.size(48.dp)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = "Play downloaded media",
-                        tint = MintActive
-                    )
+                    PlatformBadge(platform = item.platform)
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = accent.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))
+                    ) {
+                        Text(
+                            text = item.displayCodecLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accent,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-                IconButton(
-                    onClick = onShare,
-                    modifier = Modifier.size(48.dp)
-                ) {
+
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Text(
+                    text = buildString {
+                        append(formatBytes(item.fileSizeBytes))
+                        if (item.durationSec > 0) append(" • ${formatDuration(item.durationSec)}")
+                        append(" • Downloads/PrismFlow")
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilledTonalButton(
+                onClick = onPlay,
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.height(48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text("Play Now")
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onShare, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Share,
                         contentDescription = "Share or open with external app"
                     )
                 }
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.size(48.dp)
-                ) {
+                IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
                         contentDescription = "Delete downloaded item",

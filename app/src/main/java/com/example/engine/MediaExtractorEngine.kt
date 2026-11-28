@@ -228,12 +228,8 @@ class MediaExtractorEngine(private val context: Context) {
             request.addOption("--merge-output-format", entity.videoContainer.ext)
         }
 
-        // If user explicitly requests an audio codec during Video+Audio download in MKV/MP4
-        // or a specific recode target when native stream isn't available, FFmpeg handles remux/transcode cleanly.
-        if (isFfmpegAvailable && entity.videoContainer == VideoContainer.MKV) {
-            request.addOption("--remux-video", "mkv")
-        } else if (isFfmpegAvailable && entity.videoContainer == VideoContainer.MP4) {
-            request.addOption("--remux-video", "mp4")
+        if (isFfmpegAvailable && entity.videoContainer != VideoContainer.AUTO) {
+            request.addOption("--remux-video", entity.videoContainer.ext)
         }
     }
 
@@ -261,7 +257,7 @@ class MediaExtractorEngine(private val context: Context) {
             acodec = acodec,
             resolutionLabel = resLabel,
             height = height,
-            fps = fmt.fps.toInt().coerceAtLeast(0),
+            fps = fmt.fps.coerceAtLeast(0),
             tbrKbps = fmt.tbr.toDouble().coerceAtLeast(0.0),
             fileSizeBytes = size,
             formatNote = fmt.formatNote ?: ""

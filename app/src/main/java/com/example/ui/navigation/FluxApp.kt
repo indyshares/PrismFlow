@@ -7,12 +7,20 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Folder
@@ -27,13 +35,12 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -41,7 +48,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -59,12 +69,18 @@ import androidx.navigation.compose.rememberNavController
 import com.example.R
 import com.example.data.db.DownloadEntity
 import com.example.ui.FluxViewModel
+import com.example.ui.components.LiquidAmbientBackdrop
+import com.example.ui.components.LiquidFloatingNavBar
+import com.example.ui.components.LiquidNavItem
 import com.example.ui.components.MediaPlayerDialog
 import com.example.ui.screens.CaptureScreen
 import com.example.ui.screens.EngineScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.QueueScreen
 import com.example.ui.theme.FluxDlTheme
+import com.example.ui.theme.LocalLiquidExtras
+import com.example.ui.theme.MintActive
+import com.example.ui.theme.SignalCyan
 import kotlinx.serialization.Serializable
 import java.io.File
 
@@ -157,6 +173,10 @@ fun FluxApp(viewModel: FluxViewModel) {
         )
     }
 
+    val selectedTabIndex = tabs.indexOfFirst { tab ->
+        currentDestination?.hasRoute(tab.route::class) == true
+    }.let { if (it >= 0) it else 0 }
+
     fun navigateToTab(route: Any) {
         navController.navigate(route) {
             popUpTo(navController.graph.findStartDestination().id) {
@@ -168,180 +188,212 @@ fun FluxApp(viewModel: FluxViewModel) {
     }
 
     FluxDlTheme(darkTheme = settings.darkMode) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val useNavRail = maxWidth >= 600.dp
+        val extras = LocalLiquidExtras.current
+        LiquidAmbientBackdrop {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val useNavRail = maxWidth >= 600.dp
 
-            Scaffold(
-                contentWindowInsets = WindowInsets.safeDrawing,
-                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-                topBar = {
-                    TopAppBar(
-                        title = {
-                            Text(
-                                text = stringResource(R.string.app_name),
-                                style = MaterialTheme.typography.headlineSmall
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Scaffold(
+                        containerColor = Color.Transparent,
+                        contentWindowInsets = WindowInsets.safeDrawing,
+                        snackbarHost = {
+                            SnackbarHost(
+                                hostState = snackbarHostState,
+                                modifier = Modifier.padding(bottom = if (useNavRail) 0.dp else 76.dp)
                             )
                         },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.background
-                        )
-                    )
-                },
-                bottomBar = {
-                    if (!useNavRail) {
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface
-                        ) {
-                            tabs.forEach { tab ->
-                                val selected = currentDestination?.hasRoute(tab.route::class) == true
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { navigateToTab(tab.route) },
-                                    modifier = Modifier.testTag(tab.testTag),
-                                    icon = {
-                                        val iconVector = if (selected) tab.selectedIcon else tab.unselectedIcon
-                                        if (tab.route is QueueRoute && activeQueueCount > 0) {
-                                            BadgedBox(badge = { Badge { Text("$activeQueueCount") } }) {
-                                                Icon(iconVector, contentDescription = stringResource(tab.labelRes))
-                                            }
-                                        } else {
-                                            Icon(iconVector, contentDescription = stringResource(tab.labelRes))
-                                        }
-                                    },
-                                    label = { Text(stringResource(tab.labelRes)) }
-                                )
-                            }
-                        }
-                    }
-                }
-            ) { innerPadding ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
-                    if (useNavRail) {
-                        NavigationRail(
-                            containerColor = MaterialTheme.colorScheme.surface
-                        ) {
-                            tabs.forEach { tab ->
-                                val selected = currentDestination?.hasRoute(tab.route::class) == true
-                                NavigationRailItem(
-                                    selected = selected,
-                                    onClick = { navigateToTab(tab.route) },
-                                    modifier = Modifier.testTag(tab.testTag),
-                                    icon = {
-                                        val iconVector = if (selected) tab.selectedIcon else tab.unselectedIcon
-                                        if (tab.route is QueueRoute && activeQueueCount > 0) {
-                                            BadgedBox(badge = { Badge { Text("$activeQueueCount") } }) {
-                                                Icon(iconVector, contentDescription = stringResource(tab.labelRes))
-                                            }
-                                        } else {
-                                            Icon(iconVector, contentDescription = stringResource(tab.labelRes))
-                                        }
-                                    },
-                                    label = { Text(stringResource(tab.labelRes)) }
-                                )
-                            }
-                        }
-                    }
-
-                    NavHost(
-                        navController = navController,
-                        startDestination = CaptureRoute,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        composable<CaptureRoute> {
-                            CaptureScreen(
-                                config = captureConfig,
-                                engineInitState = engineInitState,
-                                analysisState = analysisState,
-                                memoryTelemetry = memoryTelemetry,
-                                activeQueueCount = activeQueueCount,
-                                maxQueueLimit = settings.maxQueueCapacity,
-                                runningCount = runningCount,
-                                detectedLinkCount = detectedLinks.size,
-                                onUrlChange = viewModel::onUrlInputChange,
-                                onModeChange = viewModel::setMode,
-                                onVideoContainerChange = viewModel::setVideoContainer,
-                                onAudioContainerChange = viewModel::setAudioContainer,
-                                onVideoCodecChange = viewModel::setVideoCodec,
-                                onAudioCodecChange = viewModel::setAudioCodec,
-                                onResolutionChange = viewModel::setResolution,
-                                onLiveStreamToggle = viewModel::setLiveStreamMode,
-                                onAria2cToggle = viewModel::setUseAria2cOption,
-                                onAnalyzeClick = viewModel::analyzeFirstUrl,
-                                onAddToQueueClick = {
-                                    ensureNotificationPermissionIfNeeded()
-                                    viewModel.enqueueInputLinks()
+                        topBar = {
+                            TopAppBar(
+                                title = {
+                                    Text(
+                                        text = stringResource(R.string.app_name),
+                                        style = MaterialTheme.typography.headlineSmall
+                                    )
                                 },
-                                onSavePresetsClick = viewModel::saveCurrentPresetsAsDefault,
-                                onDismissAnalysis = viewModel::dismissAnalysis,
-                                onEnqueueAnalyzed = { media, fmt ->
-                                    ensureNotificationPermissionIfNeeded()
-                                    viewModel.enqueueAnalyzedMedia(media, fmt)
+                                actions = {
+                                    Surface(
+                                        modifier = Modifier
+                                            .padding(end = 12.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .clickable { navigateToTab(QueueRoute) }
+                                            .testTag("topbar_queue_pill"),
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = extras.glassContainer,
+                                        border = BorderStroke(1.dp, extras.specularBottom)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (runningCount > 0) MintActive else SignalCyan)
+                                            )
+                                            Text(
+                                                text = if (runningCount > 0) "$runningCount active" else "$activeQueueCount/100",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                },
+                                colors = TopAppBarDefaults.topAppBarColors(
+                                    containerColor = Color.Transparent
+                                )
+                            )
+                        }
+                    ) { innerPadding ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                        ) {
+                            if (useNavRail) {
+                                NavigationRail(
+                                    containerColor = extras.glassDock
+                                ) {
+                                    tabs.forEach { tab ->
+                                        val selected = currentDestination?.hasRoute(tab.route::class) == true
+                                        NavigationRailItem(
+                                            selected = selected,
+                                            onClick = { navigateToTab(tab.route) },
+                                            modifier = Modifier.testTag(tab.testTag),
+                                            icon = {
+                                                val iconVector = if (selected) tab.selectedIcon else tab.unselectedIcon
+                                                if (tab.route is QueueRoute && activeQueueCount > 0) {
+                                                    BadgedBox(badge = { Badge { Text("$activeQueueCount") } }) {
+                                                        Icon(iconVector, contentDescription = stringResource(tab.labelRes))
+                                                    }
+                                                } else {
+                                                    Icon(iconVector, contentDescription = stringResource(tab.labelRes))
+                                                }
+                                            },
+                                            label = { Text(stringResource(tab.labelRes)) }
+                                        )
+                                    }
                                 }
-                            )
-                        }
+                            }
 
-                        composable<QueueRoute> {
-                            QueueScreen(
-                                queueItems = queueItems,
-                                memoryTelemetry = memoryTelemetry,
-                                activeQueueCount = activeQueueCount,
-                                maxQueueLimit = settings.maxQueueCapacity,
-                                runningCount = runningCount,
-                                onPauseItem = viewModel::pauseItem,
-                                onResumeItem = { id ->
-                                    ensureNotificationPermissionIfNeeded()
-                                    viewModel.resumeItem(id)
-                                },
-                                onCancelItem = viewModel::cancelItem,
-                                onMoveToFront = viewModel::moveToFront,
-                                onPauseAll = viewModel::pauseAll,
-                                onResumeAll = {
-                                    ensureNotificationPermissionIfNeeded()
-                                    viewModel.resumeAll()
-                                },
-                                onClearFailed = viewModel::clearFailed,
-                                onGoToCapture = { navigateToTab(CaptureRoute) }
-                            )
-                        }
+                            NavHost(
+                                navController = navController,
+                                startDestination = CaptureRoute,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                composable<CaptureRoute> {
+                                    CaptureScreen(
+                                        config = captureConfig,
+                                        engineInitState = engineInitState,
+                                        analysisState = analysisState,
+                                        memoryTelemetry = memoryTelemetry,
+                                        activeQueueCount = activeQueueCount,
+                                        maxQueueLimit = settings.maxQueueCapacity,
+                                        runningCount = runningCount,
+                                        detectedLinkCount = detectedLinks.size,
+                                        onUrlChange = viewModel::onUrlInputChange,
+                                        onModeChange = viewModel::setMode,
+                                        onVideoContainerChange = viewModel::setVideoContainer,
+                                        onAudioContainerChange = viewModel::setAudioContainer,
+                                        onVideoCodecChange = viewModel::setVideoCodec,
+                                        onAudioCodecChange = viewModel::setAudioCodec,
+                                        onResolutionChange = viewModel::setResolution,
+                                        onLiveStreamToggle = viewModel::setLiveStreamMode,
+                                        onAria2cToggle = viewModel::setUseAria2cOption,
+                                        onAnalyzeClick = viewModel::analyzeFirstUrl,
+                                        onAddToQueueClick = {
+                                            ensureNotificationPermissionIfNeeded()
+                                            viewModel.enqueueInputLinks()
+                                        },
+                                        onSavePresetsClick = viewModel::saveCurrentPresetsAsDefault,
+                                        onDismissAnalysis = viewModel::dismissAnalysis,
+                                        onEnqueueAnalyzed = { media, fmt ->
+                                            ensureNotificationPermissionIfNeeded()
+                                            viewModel.enqueueAnalyzedMedia(media, fmt)
+                                        }
+                                    )
+                                }
 
-                        composable<LibraryRoute> {
-                            LibraryScreen(
-                                completedItems = completedItems,
-                                onPlayItem = viewModel::openPlayer,
-                                onShareItem = ::shareMediaItem,
-                                onDeleteItem = viewModel::cancelItem,
-                                onClearAll = viewModel::clearCompleted
-                            )
-                        }
+                                composable<QueueRoute> {
+                                    QueueScreen(
+                                        queueItems = queueItems,
+                                        memoryTelemetry = memoryTelemetry,
+                                        activeQueueCount = activeQueueCount,
+                                        maxQueueLimit = settings.maxQueueCapacity,
+                                        runningCount = runningCount,
+                                        onPauseItem = viewModel::pauseItem,
+                                        onResumeItem = { id ->
+                                            ensureNotificationPermissionIfNeeded()
+                                            viewModel.resumeItem(id)
+                                        },
+                                        onCancelItem = viewModel::cancelItem,
+                                        onMoveToFront = viewModel::moveToFront,
+                                        onPauseAll = viewModel::pauseAll,
+                                        onResumeAll = {
+                                            ensureNotificationPermissionIfNeeded()
+                                            viewModel.resumeAll()
+                                        },
+                                        onClearFailed = viewModel::clearFailed,
+                                        onGoToCapture = { navigateToTab(CaptureRoute) }
+                                    )
+                                }
 
-                        composable<EngineRoute> {
-                            EngineScreen(
-                                settings = settings,
-                                memoryTelemetry = memoryTelemetry,
-                                activeQueueCount = activeQueueCount,
-                                runningCount = runningCount,
-                                onMaxConcurrentChange = viewModel::setMaxConcurrentDownloads,
-                                onMemoryGuardToggle = viewModel::setMemoryGuardEnabled,
-                                onMaxQueueCapacityChange = viewModel::setMaxQueueCapacity,
-                                onAria2cToggle = viewModel::setDefaultUseAria2c,
-                                onLiveFromStartToggle = viewModel::setLiveFromStart,
-                                onDarkModeToggle = viewModel::setDarkMode
-                            )
+                                composable<LibraryRoute> {
+                                    LibraryScreen(
+                                        completedItems = completedItems,
+                                        onPlayItem = viewModel::openPlayer,
+                                        onShareItem = ::shareMediaItem,
+                                        onDeleteItem = viewModel::cancelItem,
+                                        onClearAll = viewModel::clearCompleted
+                                    )
+                                }
+
+                                composable<EngineRoute> {
+                                    EngineScreen(
+                                        settings = settings,
+                                        memoryTelemetry = memoryTelemetry,
+                                        activeQueueCount = activeQueueCount,
+                                        runningCount = runningCount,
+                                        onMaxConcurrentChange = viewModel::setMaxConcurrentDownloads,
+                                        onMemoryGuardToggle = viewModel::setMemoryGuardEnabled,
+                                        onMaxQueueCapacityChange = viewModel::setMaxQueueCapacity,
+                                        onAria2cToggle = viewModel::setDefaultUseAria2c,
+                                        onLiveFromStartToggle = viewModel::setLiveFromStart,
+                                        onDarkModeToggle = viewModel::setDarkMode
+                                    )
+                                }
+                            }
                         }
                     }
-                }
-            }
 
-            playingItem?.let { currentPlaying ->
-                MediaPlayerDialog(
-                    item = currentPlaying,
-                    onDismiss = viewModel::closePlayer,
-                    onShare = ::shareMediaItem
-                )
+                    if (!useNavRail) {
+                        val navItems = tabs.map { tab ->
+                            LiquidNavItem(
+                                label = stringResource(tab.labelRes),
+                                selectedIcon = tab.selectedIcon,
+                                unselectedIcon = tab.unselectedIcon,
+                                testTag = tab.testTag,
+                                badgeCount = if (tab.route is QueueRoute) activeQueueCount else 0
+                            )
+                        }
+                        LiquidFloatingNavBar(
+                            items = navItems,
+                            selectedIndex = selectedTabIndex,
+                            onSelect = { idx -> navigateToTab(tabs[idx].route) },
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                        )
+                    }
+
+                    playingItem?.let { currentPlaying ->
+                        MediaPlayerDialog(
+                            item = currentPlaying,
+                            onDismiss = viewModel::closePlayer,
+                            onShare = ::shareMediaItem
+                        )
+                    }
+                }
             }
         }
     }

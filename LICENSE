@@ -1,0 +1,55 @@
+PrismFlow License & Usage Notice
+Copyright (c) 2026 IndyShares
+
+====================================================================
+PART 1: NON-COMMERCIAL USAGE POLICY (PROJECT-SPECIFIC TERMS)
+====================================================================
+
+1. Permitted Uses
+   You may download, inspect, compile, modify, and run PrismFlow for
+   personal, academic, research, and non-commercial purposes.
+
+2. Prohibited Commercial Uses
+   Without prior written authorization from IndyShares, you may NOT:
+   - Sell, rent, lease, sublicense, or monetize compiled binaries or
+     source distributions of PrismFlow (including ad-supported or paid
+     app store listings).
+   - Use PrismFlow, its branding, or original application code as part
+     of a commercial product, SaaS backend, or paid service.
+
+3. Attribution & Preservation
+   All copies, forks, and derivative distributions must retain this
+   copyright and attribution notice ("Developed by IndyShares").
+
+4. Disclaimer of Warranty & Liability
+   THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+   EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT. USERS ARE
+   SOLELY RESPONSIBLE FOR RESPECTING PLATFORM TERMS OF SERVICE AND
+   APPLICABLE COPYRIGHT LAWS WHEN DOWNLOADING MEDIA.
+
+====================================================================
+PART 2: GNU GENERAL PUBLIC LICENSE VERSION 3.0 (GPL-3.0) NOTICE
+====================================================================
+
+PrismFlow integrates and distributes open-source libraries governed by
+GNU GPL-3.0, GPL-2.0, LGPL, Apache-2.0, and Unlicense terms, including:
+- youtubedl-android (GPL-3.0)
+- yt-dlp (Unlicense)
+- FFmpeg (LGPL / GPL)
+- aria2c (GPL-2.0)
+- AndroidX / Jetpack Media3 / Room / Compose / Coil (Apache-2.0)
+
+For the complete official text of the GNU General Public License
+version 3.0 (GPL-3.0), refer to the Free Software Foundation:
+https://www.gnu.org/licenses/gpl-3.0.txt
+
+Important Legal Note Regarding GPL-3.0 & Non-Commercial Clauses:
+Under Section 7 of GPL-3.0, additional non-commercial restrictions
+are not part of the standard FSF GNU GPL-3.0 license itself (standard
+GPL-3.0 grants recipients rights including commercial redistribution
+provided full corresponding source code is made available under GPL-3.0).
+Where a conflict arises for bundled GPL-covered components, the
+mandatory terms of GPL-3.0 govern those GPL-licensed components, while
+IndyShares' non-commercial terms apply to the maximum extent permitted
+to original project assets, branding, and artwork.
