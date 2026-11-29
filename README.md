@@ -6,6 +6,15 @@
 
 ---
 
+## Installation
+
+Download the latest 64-bit APK (`prism-flow-1.0.apk`) from the [GitHub Releases](https://github.com/indyshares/PrismFlow/releases) page and install it on Android 7.0+ (`minSdk 24`, `arm64-v8a` / `x86_64`).
+
+> **Why is the APK ~140 MB?**  
+> `prism-flow-1.0.apk` bundles full native binaries for **FFmpeg**, **Python** (for `yt-dlp`), and **aria2c** across both 64-bit Android architectures (`arm64-v8a` ~53 MB + `x86_64` ~56 MB ≈ 109 MB native libraries), plus ~25 MB of Jetpack Compose / Media3 / Room bytecode and the embedded `yt-dlp` archive (~3 MB). On first launch, `MediaExtractorEngine` also checks and self-updates `yt-dlp` (`UpdateChannel._STABLE`) automatically when online.
+
+---
+
 ## Key Features
 
 - **Universal Link Support**: Extracts streams from YouTube, YouTube Shorts, YouTube Live, TikTok, Facebook Reels, Instagram Reels, X (Twitter), Twitch, Vimeo, SoundCloud, Reddit, and generic direct media URLs. Also supports Android Share Sheet (`ACTION_SEND`) and multi-link batch pasting.
@@ -28,13 +37,13 @@
 
 | Component | Purpose | License |
 | --- | --- | --- |
-| **yt-dlp** (via `youtubedl-android`) | Multi-platform extractor & stream selector | Unlicense / GPL-3.0 |
-| **FFmpeg** (via `youtubedl-android`) | Local audio extraction, remuxing, and codec processing | LGPL / GPL |
-| **aria2c** (via `youtubedl-android`) | Multi-connection HTTP/HTTPS download acceleration | GPL-2.0 |
-| **Jetpack Media3 (ExoPlayer)** | In-app HLS, DASH, MP4, MKV, WebM, FLAC, Opus playback | Apache-2.0 |
-| **AndroidX Room & DataStore** | Persistent 100-item download queue & user preferences | Apache-2.0 |
-| **Coil** | Asynchronous thumbnail loading | Apache-2.0 |
-| **Jetpack Compose & Material 3** | Adaptive phone/tablet UI (`NavigationBar` / `NavigationRail`) | Apache-2.0 |
+| **yt-dlp** (via `youtubedl-android` `0.18.1` + auto-update) | Multi-platform extractor & stream selector (auto-updates to latest stable `yt-dlp` on init) | Unlicense / GPL-3.0 |
+| **FFmpeg** (via `youtubedl-android` `0.18.1`) | Local audio extraction, remuxing, and codec processing | LGPL / GPL |
+| **aria2c** (via `youtubedl-android` `0.18.1`) | Multi-connection HTTP/HTTPS download acceleration | GPL-2.0 |
+| **Jetpack Media3 (ExoPlayer `1.11.1`)** | In-app HLS, DASH, MP4, MKV, WebM, FLAC, Opus playback | Apache-2.0 |
+| **AndroidX Room (`2.8.5`) & DataStore (`1.3.0`)** | Persistent 100-item download queue & user preferences | Apache-2.0 |
+| **Coil (`2.7.0`)** | Asynchronous thumbnail loading | Apache-2.0 |
+| **Jetpack Compose (`2026.11.01`) & Material 3** | Adaptive phone/tablet UI (`NavigationBar` / `NavigationRail`) | Apache-2.0 |
 
 ### Project Structure
 
@@ -63,6 +72,8 @@ app/src/main/java/com/example/
 ---
 
 ## Building the Project
+
+Requires **JDK 21**, **Gradle 9.6.0** (via `gradlew.bat`), **AGP 9.5.3**, and **Android SDK Platform 37.2** (`compileSdk 37.2`, `targetSdk 36`, `minSdk 24`).
 
 Helper build scripts are included in the repository root:
 

@@ -46,6 +46,15 @@ class MediaExtractorEngine(private val context: Context) {
         return withContext(Dispatchers.IO) {
             try {
                 YoutubeDL.getInstance().init(context)
+                runCatching {
+                    val status = YoutubeDL.getInstance().updateYoutubeDL(
+                        context,
+                        YoutubeDL.UpdateChannel._STABLE
+                    )
+                    Log.i(TAG, "yt-dlp update check: $status (version=${YoutubeDL.getInstance().version(context)})")
+                }.onFailure {
+                    Log.w(TAG, "yt-dlp update check skipped: ${it.message}")
+                }
                 isFfmpegAvailable = runCatching {
                     FFmpeg.getInstance().init(context)
                     true
