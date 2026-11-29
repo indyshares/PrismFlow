@@ -29,15 +29,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddToQueue
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Movie
@@ -95,6 +95,7 @@ import com.example.data.model.EngineInitState
 import com.example.data.model.FormatOption
 import com.example.data.model.MemoryTelemetry
 import com.example.data.model.ResolutionPref
+import com.example.data.model.SourcePlatform
 import com.example.data.model.VideoCodecPref
 import com.example.data.model.VideoContainer
 import com.example.data.model.formatBytes
@@ -175,8 +176,11 @@ fun CaptureScreen(
     activeQueueCount: Int,
     maxQueueLimit: Int,
     runningCount: Int,
-    detectedLinkCount: Int,
+    detectedLinks: List<String>,
+    isExpandingPlaylist: Boolean,
     onUrlChange: (String) -> Unit,
+    onApplyPreset: (DownloadMode, ResolutionPref, VideoCodecPref, VideoContainer, AudioCodecPref, AudioContainer) -> Unit,
+    onActivateCustomConfig: () -> Unit,
     onModeChange: (DownloadMode) -> Unit,
     onVideoContainerChange: (VideoContainer) -> Unit,
     onAudioContainerChange: (AudioContainer) -> Unit,
@@ -194,7 +198,11 @@ fun CaptureScreen(
 ) {
     val clipboard = LocalClipboardManager.current
     val extras = LocalLiquidExtras.current
-    var showAdvancedStudio by rememberSaveable { mutableStateOf(false) }
+    var showConfigureSheet by rememberSaveable { mutableStateOf(false) }
+    val detectedLinkCount = detectedLinks.size
+    val hasPlaylistLink = remember(detectedLinks) {
+        detectedLinks.any { SourcePlatform.isPlaylistUrl(it) }
+    }
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
@@ -205,7 +213,12 @@ fun CaptureScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
-                HeroPrismBanner(engineInitState = engineInitState)
+                HeroPrismBanner(
+                    engineInitState = engineInitState,
+                    activeQueueCount = activeQueueCount,
+                    maxQueueLimit = maxQueueLimit,
+                    runningCount = runningCount
+                )
             }
 
             item {
@@ -231,17 +244,36 @@ fun CaptureScreen(
                             )
                         }
                         if (detectedLinkCount > 0) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = extras.accentSecondary.copy(alpha = if (extras.isDark) 0.20f else 0.14f),
-                                border = BorderStroke(1.dp, extras.accentSecondary.copy(alpha = 0.50f))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = lStr(R.string.links_detected, detectedLinkCount),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = extras.accentSecondary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
+                                if (hasPlaylistLink) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = extras.accentTertiary.copy(alpha = if (extras.isDark) 0.22f else 0.14f),
+                                        border = BorderStroke(1.dp, extras.accentTertiary.copy(alpha = 0.55f))
+                                    ) {
+                                        Text(
+                                            text = lStr(R.string.badge_playlist_detected),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = extras.accentTertiary,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = extras.accentSecondary.copy(alpha = if (extras.isDark) 0.20f else 0.14f),
+                                    border = BorderStroke(1.dp, extras.accentSecondary.copy(alpha = 0.50f))
+                                ) {
+                                    Text(
+                                        text = lStr(R.string.links_detected, detectedLinkCount),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = extras.accentSecondary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -384,33 +416,60 @@ fun CaptureScreen(
 
                                 PresetGlassPill(
                                     preset = preset,
-                                    selected = isActive,
+                                    selected = !config.useCustomConfig && isActive,
                                     onClick = {
-                                        onModeChange(preset.mode)
-                                        onResolutionChange(preset.resolution)
-                                        onVideoCodecChange(preset.videoCodec)
-                                        onVideoContainerChange(preset.videoContainer)
-                                        onAudioCodecChange(preset.audioCodec)
-                                        onAudioContainerChange(preset.audioContainer)
+                                        onApplyPreset(
+                                            preset.mode,
+                                            preset.resolution,
+                                            preset.videoCodec,
+                                            preset.videoContainer,
+                                            preset.audioCodec,
+                                            preset.audioContainer
+                                        )
                                     }
                                 )
                             }
                         }
                     }
 
-                    LiquidGradientButton(
-                        text = if (detectedLinkCount > 1) {
-                            lStr(R.string.action_queue_batch, detectedLinkCount)
-                        } else {
-                            lStr(R.string.action_add_queue)
-                        },
-                        icon = Icons.Rounded.AddToQueue,
-                        enabled = detectedLinkCount >= 1,
-                        onClick = onAddToQueueClick,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("add_to_queue_button")
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        LiquidGradientButton(
+                            text = when {
+                                isExpandingPlaylist -> lStr(R.string.action_expanding_playlist)
+                                detectedLinkCount > 1 -> lStr(R.string.action_queue_batch, detectedLinkCount)
+                                else -> lStr(R.string.action_add_queue)
+                            },
+                            icon = Icons.Rounded.AddToQueue,
+                            enabled = detectedLinkCount >= 1 && !isExpandingPlaylist,
+                            onClick = onAddToQueueClick,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("add_to_queue_button")
+                        )
+
+                        ConfigureSettingCircleButton(
+                            isActive = config.useCustomConfig,
+                            onClick = { showConfigureSheet = true }
+                        )
+                    }
+
+                    if (config.useCustomConfig) {
+                        val customSummary = "${config.mode.label} • ${
+                            if (config.mode == DownloadMode.AUDIO_ONLY) config.audioContainer.label
+                            else "${config.resolution.label.substringBefore(" ")} • ${config.videoCodec.label}"
+                        }"
+                        Text(
+                            text = lStr(R.string.configure_active_tag, customSummary),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = extras.accentPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
 
                     AnimatedVisibility(visible = analysisState is AnalysisUiState.Error) {
                         val errMsg = (analysisState as? AnalysisUiState.Error)?.message ?: ""
@@ -430,90 +489,88 @@ fun CaptureScreen(
             }
 
             item {
-                LiquidGlassCard(
-                    cornerRadius = 24.dp,
-                    highlightAccent = extras.accentTertiary
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { showAdvancedStudio = !showAdvancedStudio }
-                            .padding(vertical = 4.dp)
-                            .testTag("toggle_advanced_codecs"),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(extras.accentTertiary.copy(alpha = if (extras.isDark) 0.22f else 0.14f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Tune,
-                                    contentDescription = null,
-                                    tint = extras.accentTertiary,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                            Column {
-                                Text(
-                                    text = lStr(R.string.codec_studio_title),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "${config.mode.label} • ${
-                                        if (config.mode == DownloadMode.AUDIO_ONLY) config.audioContainer.label
-                                        else "${config.resolution.label.substringBefore(" ")} • ${config.videoCodec.label}"
-                                    }",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = extras.accentPrimary
-                                )
-                            }
-                        }
-
-                        Icon(
-                            imageVector = if (showAdvancedStudio) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            contentDescription = if (showAdvancedStudio) "Collapse codec studio" else "Expand codec studio",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-
-                    AnimatedVisibility(
-                        visible = showAdvancedStudio,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut()
-                    ) {
-                        CodecStudioContent(
-                            config = config,
-                            onModeChange = onModeChange,
-                            onVideoContainerChange = onVideoContainerChange,
-                            onAudioContainerChange = onAudioContainerChange,
-                            onVideoCodecChange = onVideoCodecChange,
-                            onAudioCodecChange = onAudioCodecChange,
-                            onResolutionChange = onResolutionChange,
-                            onLiveStreamToggle = onLiveStreamToggle,
-                            onAria2cToggle = onAria2cToggle,
-                            onSavePresetsClick = onSavePresetsClick
-                        )
-                    }
-                }
-            }
-
-            item {
                 MemoryTelemetryCard(
                     telemetry = memoryTelemetry,
                     activeQueueCount = activeQueueCount,
                     maxQueueLimit = maxQueueLimit,
                     runningCount = runningCount
+                )
+            }
+        }
+    }
+
+    if (showConfigureSheet) {
+        val configureSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showConfigureSheet = false },
+            sheetState = configureSheetState,
+            containerColor = extras.glassDock,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(extras.accentPrimary.copy(alpha = if (extras.isDark) 0.22f else 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            tint = extras.accentPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = lStr(R.string.configure_setting),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = lStr(R.string.configure_setting_sub),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                CodecStudioContent(
+                    config = config,
+                    onModeChange = onModeChange,
+                    onVideoContainerChange = onVideoContainerChange,
+                    onAudioContainerChange = onAudioContainerChange,
+                    onVideoCodecChange = onVideoCodecChange,
+                    onAudioCodecChange = onAudioCodecChange,
+                    onResolutionChange = onResolutionChange,
+                    onLiveStreamToggle = onLiveStreamToggle,
+                    onAria2cToggle = onAria2cToggle,
+                    onSavePresetsClick = onSavePresetsClick
+                )
+
+                LiquidGradientButton(
+                    text = lStr(R.string.configure_setting_use),
+                    icon = Icons.Rounded.Check,
+                    onClick = {
+                        onActivateCustomConfig()
+                        showConfigureSheet = false
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("apply_configure_setting_button")
                 )
             }
         }
@@ -537,7 +594,12 @@ fun CaptureScreen(
 }
 
 @Composable
-private fun HeroPrismBanner(engineInitState: EngineInitState) {
+private fun HeroPrismBanner(
+    engineInitState: EngineInitState,
+    activeQueueCount: Int,
+    maxQueueLimit: Int,
+    runningCount: Int
+) {
     val extras = LocalLiquidExtras.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -555,7 +617,7 @@ private fun HeroPrismBanner(engineInitState: EngineInitState) {
         ) {
             Image(
                 painter = painterResource(id = R.drawable.img_studio_hero_1795882962484),
-                contentDescription = "PrismFlow open-source media studio banner",
+                contentDescription = "PrismFlow Engine banner",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
@@ -578,60 +640,84 @@ private fun HeroPrismBanner(engineInitState: EngineInitState) {
                     .padding(16.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
+                Text(
+                    text = lStr(R.string.hero_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                val (statusText, statusColor) = when (engineInitState) {
+                    is EngineInitState.Ready -> lStr(R.string.engine_ready) to Color(0xFF7AF2C6)
+                    is EngineInitState.Initializing -> lStr(R.string.engine_booting) to Color(0xFF7BEBFF)
+                    is EngineInitState.Uninitialized -> lStr(R.string.engine_standby) to Color(0xFF7BEBFF)
+                    is EngineInitState.Error -> lStr(R.string.engine_error) to Color(0xFFFF8F9F)
+                }
+
+                val queueStatusText = if (runningCount > 0) {
+                    "$activeQueueCount/$maxQueueLimit • ${lStr(R.string.active_badge, runningCount)}"
+                } else {
+                    "$activeQueueCount/$maxQueueLimit"
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.Bottom
                 ) {
                     Text(
-                        text = lStr(R.string.hero_title),
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = Color.White,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 8.dp),
+                        text = queueStatusText,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Light),
+                        color = Color(0xFFD6E3F8),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        modifier = Modifier.testTag("hero_queue_counter")
                     )
-                    // Status pill sits on a dark obsidian badge so neon status colors maintain >9:1 contrast
-                    val (statusText, statusColor) = when (engineInitState) {
-                        is EngineInitState.Ready -> lStr(R.string.engine_ready) to Color(0xFF2EE8A5)
-                        is EngineInitState.Initializing -> lStr(R.string.engine_booting) to Color(0xFF2BE7FF)
-                        is EngineInitState.Uninitialized -> lStr(R.string.engine_standby) to Color(0xFF2BE7FF)
-                        is EngineInitState.Error -> lStr(R.string.engine_error) to Color(0xFFFF6E82)
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = Color(0xDE08101E),
-                        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.70f))
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(statusColor)
-                            )
-                            Text(
-                                text = statusText,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = statusColor
-                            )
-                        }
-                    }
-                }
 
-                Text(
-                    text = lStr(R.string.hero_subtitle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFE9F0FC),
-                    maxLines = 2
-                )
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Light),
+                        color = statusColor,
+                        maxLines = 1,
+                        modifier = Modifier.testTag("hero_engine_status")
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun ConfigureSettingCircleButton(
+    isActive: Boolean,
+    onClick: () -> Unit
+) {
+    val extras = LocalLiquidExtras.current
+    Surface(
+        modifier = Modifier
+            .size(52.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .testTag("configure_setting_button"),
+        shape = CircleShape,
+        color = if (isActive) {
+            extras.accentPrimary
+        } else {
+            MaterialTheme.colorScheme.surface.copy(alpha = if (extras.isDark) 0.72f else 0.92f)
+        },
+        border = BorderStroke(
+            width = if (isActive) 2.dp else 1.2.dp,
+            color = if (isActive) extras.accentSecondary else MaterialTheme.colorScheme.outline
+        ),
+        shadowElevation = if (isActive) 6.dp else 2.dp
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Rounded.Tune,
+                contentDescription = lStr(R.string.configure_setting),
+                tint = if (isActive) Color(0xFF04141A) else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(22.dp)
+            )
         }
     }
 }
@@ -690,7 +776,7 @@ private fun PresetGlassPill(
 private fun SupportedSourcesRow() {
     val extras = LocalLiquidExtras.current
     val sources = listOf(
-        "YouTube", "Shorts", "YT Live", "TikTok", "FB Reels", "IG Reels", "X", "Twitch", "1000+ Sites"
+        "YouTube", "Playlist", "Shorts", "YT Live", "TikTok", "FB Reels", "IG Reels", "X", "Twitch", "1000+ Sites"
     )
     Row(
         modifier = Modifier

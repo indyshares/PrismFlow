@@ -7,6 +7,7 @@ import com.example.data.model.AnalyzedMedia
 import com.example.data.model.AudioCodecPref
 import com.example.data.model.AudioContainer
 import com.example.data.model.DownloadMode
+import com.example.data.model.DownloadRequestSpec
 import com.example.data.model.EngineInitState
 import com.example.data.model.FormatOption
 import com.example.data.model.SourcePlatform
@@ -98,7 +99,11 @@ class MediaExtractorEngine(private val context: Context) {
 
         runCatching {
             val request = YoutubeDLRequest(cleanUrl).apply {
-                addOption("--no-playlist")
+                if (SourcePlatform.isPlaylistUrl(cleanUrl)) {
+                    addOption("--playlist-items", "1")
+                } else {
+                    addOption("--no-playlist")
+                }
                 addOption("--socket-timeout", "18")
                 addOption("--no-warnings")
             }
@@ -127,6 +132,121 @@ class MediaExtractorEngine(private val context: Context) {
                 platform = platform,
                 formats = parsedFormats
             )
+        }
+    }
+
+    suspend fun extractPlaylistSpecs(
+        rawUrl: String,
+        templateSpec: DownloadRequestSpec,
+        maxItems: Int
+    ): Result<List<DownloadRequestSpec>> = withContext(Dispatchers.IO) {
+        val ready = ensureInitialized()
+        if (!ready) {
+            val msg = (_initState.value as? EngineInitState.Error)?.message ?: "Engine unavailable"
+            return@withContext Result.failure(IllegalStateException(msg))
+        }
+
+        val cleanUrl = rawUrl.trim()
+        if (cleanUrl.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Empty playlist URL"))
+        }
+
+        val cappedLimit = maxItems.coerceIn(1, 100)
+        runCatching {
+            val request = YoutubeDLRequest(cleanUrl).apply {
+                addOption("--flat-playlist")
+                addOption("--dump-single-json")
+                addOption("--no-warnings")
+                addOption("--ignore-errors")
+                addOption("--socket-timeout", "20")
+                addOption("--playlist-end", cappedLimit.toString())
+            }
+            val response = YoutubeDL.getInstance().execute(request)
+            val rawOut = response.out.trim()
+            val jsonStart = rawOut.indexOf('{')
+            if (jsonStart < 0) {
+                return@runCatching emptyList<DownloadRequestSpec>()
+            }
+            val root = org.json.JSONObject(rawOut.substring(jsonStart))
+            val playlistUploader = root.optString("uploader").takeIf { it.isNotBlank() }
+                ?: root.optString("channel").takeIf { it.isNotBlank() }
+
+            val entries = root.optJSONArray("entries")
+            val specs = mutableListOf<DownloadRequestSpec>()
+            if (entries != null) {
+                for (i in 0 until entries.length()) {
+                    if (specs.size >= cappedLimit) break
+                    val entry = entries.optJSONObject(i) ?: continue
+                    val rawTitle = entry.optString("title").trim()
+                    if (rawTitle.equals("[Private video]", ignoreCase = true) ||
+                        rawTitle.equals("[Deleted video]", ignoreCase = true)
+                    ) {
+                        continue
+                    }
+
+                    val webpageUrl = entry.optString("webpage_url").trim()
+                    val directUrl = entry.optString("url").trim()
+                    val entryId = entry.optString("id").trim()
+                    val ieKey = entry.optString("ie_key").trim().lowercase()
+
+                    val resolvedUrl = when {
+                        webpageUrl.startsWith("http://", ignoreCase = true) ||
+                            webpageUrl.startsWith("https://", ignoreCase = true) -> webpageUrl
+                        directUrl.startsWith("http://", ignoreCase = true) ||
+                            directUrl.startsWith("https://", ignoreCase = true) -> directUrl
+                        entryId.isNotBlank() && (ieKey.contains("youtube") ||
+                            cleanUrl.contains("youtube.com", ignoreCase = true) ||
+                            cleanUrl.contains("youtu.be", ignoreCase = true)) -> {
+                            "https://www.youtube.com/watch?v=$entryId"
+                        }
+                        else -> ""
+                    }
+                    if (resolvedUrl.isBlank()) continue
+
+                    val entryUploader = entry.optString("uploader").takeIf { it.isNotBlank() }
+                        ?: entry.optString("channel").takeIf { it.isNotBlank() }
+                        ?: playlistUploader
+                    val durationSec = entry.optDouble("duration", 0.0)
+                        .takeIf { !it.isNaN() && it > 0.0 }
+                        ?.toLong()
+                        ?: 0L
+                    val thumbUrl = entry.optString("thumbnail").takeIf { it.isNotBlank() }
+                        ?: entry.optJSONArray("thumbnails")?.let { arr ->
+                            if (arr.length() > 0) {
+                                arr.optJSONObject(arr.length() - 1)?.optString("url")?.takeIf { it.isNotBlank() }
+                            } else {
+                                null
+                            }
+                        }
+
+                    specs += templateSpec.copy(
+                        url = resolvedUrl,
+                        title = rawTitle.takeIf { it.isNotBlank() },
+                        uploader = entryUploader,
+                        thumbnailUrl = thumbUrl,
+                        durationSec = durationSec,
+                        isLiveStream = templateSpec.isLiveStream ||
+                            SourcePlatform.detect(resolvedUrl) == SourcePlatform.YOUTUBE_LIVE
+                    )
+                }
+            }
+
+            if (specs.isEmpty()) {
+                val singleUrl = root.optString("webpage_url").trim()
+                if (singleUrl.startsWith("http://", ignoreCase = true) ||
+                    singleUrl.startsWith("https://", ignoreCase = true)
+                ) {
+                    specs += templateSpec.copy(
+                        url = singleUrl,
+                        title = root.optString("title").takeIf { it.isNotBlank() },
+                        uploader = playlistUploader,
+                        thumbnailUrl = root.optString("thumbnail").takeIf { it.isNotBlank() },
+                        durationSec = root.optDouble("duration", 0.0)
+                            .takeIf { !it.isNaN() && it > 0.0 }?.toLong() ?: 0L
+                    )
+                }
+            }
+            specs
         }
     }
 

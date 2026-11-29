@@ -5,21 +5,22 @@
     <string name="nav_library">Library</string>
     <string name="nav_engine">Engine</string>
 
-    <string name="hero_title">Universal Media Engine</string>
-    <string name="hero_subtitle">Open-source yt-dlp + FFmpeg + aria2c with memory-guarded 100-item queue</string>
+    <string name="hero_title">PrismFlow Engine</string>
     <string name="engine_ready">Engine Ready</string>
     <string name="engine_booting">Booting…</string>
     <string name="engine_standby">Standby</string>
     <string name="engine_error">Init Error</string>
 
     <string name="quick_grab_title">Quick Grab</string>
-    <string name="quick_grab_subtitle">Paste single or batch URLs (up to 100)</string>
+    <string name="quick_grab_subtitle">Paste single, batch, or playlist links (up to 100)</string>
     <string name="links_detected">%1$d link(s)</string>
-    <string name="url_input_hint">Paste video or batch links (YouTube, Shorts, Live, TikTok, FB/IG Reels…)</string>
+    <string name="badge_playlist_detected">Playlist</string>
+    <string name="url_input_hint">Paste video, playlist, or batch links (YouTube, Shorts, Live, TikTok, FB/IG Reels…)</string>
     <string name="action_paste">Paste Link</string>
     <string name="action_analyze">Inspect</string>
     <string name="action_add_queue">Download &amp; Convert</string>
     <string name="action_queue_batch">Queue %1$d Links</string>
+    <string name="action_expanding_playlist">Reading Playlist…</string>
     <string name="one_tap_presets">One-Tap Presets</string>
     <string name="preset_best_4k">Best 4K</string>
     <string name="preset_best_4k_sub">Auto MP4</string>
@@ -30,6 +31,10 @@
     <string name="preset_flac">Hi-Fi FLAC</string>
     <string name="preset_flac_sub">Lossless</string>
 
+    <string name="configure_setting">Configure Setting</string>
+    <string name="configure_setting_sub">Custom codec, container, resolution &amp; live capture</string>
+    <string name="configure_setting_use">Use Configure Setting</string>
+    <string name="configure_active_tag">Using Configure Setting: %1$s</string>
     <string name="codec_studio_title">Custom Codec &amp; Live Studio</string>
     <string name="mode_video_audio">Video+Audio</string>
     <string name="mode_audio">Audio</string>
@@ -112,6 +117,7 @@
     <string name="msg_added_queue">Added \"%1$s\" to queue (%2$d/100)</string>
     <string name="msg_queue_full">Queue limit reached (%1$d/100)</string>
     <string name="msg_batch_queued">Queued %1$d link(s) • %2$d/100 slots</string>
+    <string name="msg_playlist_queued">Queued %1$d item(s) from playlist • %2$d/100 slots</string>
     <string name="msg_batch_skipped"> • %1$d skipped (100-item limit)</string>
     <string name="msg_presets_saved">Saved codec &amp; format presets as default</string>
     <string name="msg_no_player_app">No compatible player app found for this file</string>

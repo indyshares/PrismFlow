@@ -5,21 +5,22 @@
     <string name="nav_library">คลังสื่อ</string>
     <string name="nav_engine">เอนจิน</string>
 
-    <string name="hero_title">เครื่องมือสื่อโอเพนซอร์สครบวงจร</string>
-    <string name="hero_subtitle">yt-dlp + FFmpeg + aria2c พร้อมระบบคิว 100 รายการและตัวคุมแรม</string>
+    <string name="hero_title">PrismFlow Engine</string>
     <string name="engine_ready">พร้อมทำงาน</string>
     <string name="engine_booting">กำลังเริ่ม…</string>
     <string name="engine_standby">สแตนด์บาย</string>
     <string name="engine_error">เริ่มไม่สำเร็จ</string>
 
     <string name="quick_grab_title">วางลิงก์ด่วน</string>
-    <string name="quick_grab_subtitle">วางลิงก์เดียวหรือหลายลิงก์พร้อมกัน (สูงสุด 100)</string>
+    <string name="quick_grab_subtitle">วางลิงก์เดียว หลายลิงก์ หรือลิงก์ Playlist (สูงสุด 100)</string>
     <string name="links_detected">พบ %1$d ลิงก์</string>
-    <string name="url_input_hint">วางลิงก์วิดีโอหรือหลายลิงก์ (YouTube, Shorts, Live, TikTok, FB/IG Reels…)</string>
+    <string name="badge_playlist_detected">Playlist</string>
+    <string name="url_input_hint">วางลิงก์วิดีโอ Playlist หรือหลายลิงก์ (YouTube, Shorts, Live, TikTok, FB/IG Reels…)</string>
     <string name="action_paste">วางลิงก์</string>
     <string name="action_analyze">วิเคราะห์</string>
     <string name="action_add_queue">ดาวน์โหลดและแปลงไฟล์</string>
     <string name="action_queue_batch">เพิ่มเข้าคิว %1$d ลิงก์</string>
+    <string name="action_expanding_playlist">กำลังดึง Playlist…</string>
     <string name="one_tap_presets">พรีเซ็ตแตะเดียว</string>
     <string name="preset_best_4k">ชัดสุด 4K</string>
     <string name="preset_best_4k_sub">MP4 อัตโนมัติ</string>
@@ -30,6 +31,10 @@
     <string name="preset_flac">Hi-Fi FLAC</string>
     <string name="preset_flac_sub">เสียงไม่บีบอัด</string>
 
+    <string name="configure_setting">Configure Setting</string>
+    <string name="configure_setting_sub">ตั้งค่า Codec, ฟอร์แมต, ความละเอียด และไลฟ์สตรีม</string>
+    <string name="configure_setting_use">ใช้งาน Configure Setting นี้</string>
+    <string name="configure_active_tag">กำลังใช้ Configure Setting: %1$s</string>
     <string name="codec_studio_title">ตั้งค่า Codec และไลฟ์สตรีม</string>
     <string name="mode_video_audio">วิดีโอ+เสียง</string>
     <string name="mode_audio">เสียงเท่านั้น</string>
@@ -112,6 +117,7 @@
     <string name="msg_added_queue">เพิ่ม \"%1$s\" เข้าคิวแล้ว (%2$d/100)</string>
     <string name="msg_queue_full">คิวเต็มแล้ว (%1$d/100)</string>
     <string name="msg_batch_queued">เพิ่มเข้าคิว %1$d ลิงก์ • %2$d/100 ช่อง</string>
+    <string name="msg_playlist_queued">เพิ่มจาก Playlist %1$d รายการ • %2$d/100 ช่อง</string>
     <string name="msg_batch_skipped"> • ข้าม %1$d ลิงก์ (ครบ 100 คิว)</string>
     <string name="msg_presets_saved">บันทึกค่าเริ่มต้นของโคเดกและฟอร์แมตแล้ว</string>
     <string name="msg_no_player_app">ไม่พบแอปเล่นสื่อที่รองรับไฟล์นี้ในเครื่อง</string>

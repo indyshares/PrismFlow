@@ -34,6 +34,17 @@ enum class SourcePlatform(val displayName: String, val shortTag: String) {
                 else -> GENERIC
             }
         }
+
+        fun isPlaylistUrl(rawUrl: String): Boolean {
+            val url = rawUrl.trim().lowercase()
+            if (url.isBlank()) return false
+            return url.contains("/playlist") ||
+                url.contains("playlist?") ||
+                Regex("""[?&]list=[^&#\s]+""").containsMatchIn(url) ||
+                (url.contains("soundcloud.com") && (url.contains("/sets/") || url.contains("/albums"))) ||
+                url.contains("/playlists/") ||
+                url.contains("/album/")
+        }
     }
 }
 

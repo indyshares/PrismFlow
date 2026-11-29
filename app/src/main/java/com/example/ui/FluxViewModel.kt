@@ -50,7 +50,8 @@ data class CaptureConfigState(
     val audioCodec: AudioCodecPref = AudioCodecPref.AUTO,
     val resolution: ResolutionPref = ResolutionPref.BEST,
     val liveStreamMode: Boolean = false,
-    val useAria2c: Boolean = false
+    val useAria2c: Boolean = false,
+    val useCustomConfig: Boolean = false
 )
 
 class FluxViewModel(application: Application) : AndroidViewModel(application) {
@@ -96,6 +97,9 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _playingItem = MutableStateFlow<DownloadEntity?>(null)
     val playingItem: StateFlow<DownloadEntity?> = _playingItem.asStateFlow()
+
+    private val _isExpandingPlaylist = MutableStateFlow(false)
+    val isExpandingPlaylist: StateFlow<Boolean> = _isExpandingPlaylist.asStateFlow()
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
@@ -144,36 +148,59 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun applyQuickPreset(
+        mode: DownloadMode,
+        resolution: ResolutionPref,
+        videoCodec: VideoCodecPref,
+        videoContainer: VideoContainer,
+        audioCodec: AudioCodecPref,
+        audioContainer: AudioContainer
+    ) {
+        _captureConfig.value = _captureConfig.value.copy(
+            mode = mode,
+            resolution = resolution,
+            videoCodec = videoCodec,
+            videoContainer = videoContainer,
+            audioCodec = audioCodec,
+            audioContainer = audioContainer,
+            useCustomConfig = false
+        )
+    }
+
+    fun activateCustomConfig() {
+        _captureConfig.value = _captureConfig.value.copy(useCustomConfig = true)
+    }
+
     fun setMode(mode: DownloadMode) {
-        _captureConfig.value = _captureConfig.value.copy(mode = mode)
+        _captureConfig.value = _captureConfig.value.copy(mode = mode, useCustomConfig = true)
     }
 
     fun setVideoContainer(container: VideoContainer) {
-        _captureConfig.value = _captureConfig.value.copy(videoContainer = container)
+        _captureConfig.value = _captureConfig.value.copy(videoContainer = container, useCustomConfig = true)
     }
 
     fun setAudioContainer(container: AudioContainer) {
-        _captureConfig.value = _captureConfig.value.copy(audioContainer = container)
+        _captureConfig.value = _captureConfig.value.copy(audioContainer = container, useCustomConfig = true)
     }
 
     fun setVideoCodec(codec: VideoCodecPref) {
-        _captureConfig.value = _captureConfig.value.copy(videoCodec = codec)
+        _captureConfig.value = _captureConfig.value.copy(videoCodec = codec, useCustomConfig = true)
     }
 
     fun setAudioCodec(codec: AudioCodecPref) {
-        _captureConfig.value = _captureConfig.value.copy(audioCodec = codec)
+        _captureConfig.value = _captureConfig.value.copy(audioCodec = codec, useCustomConfig = true)
     }
 
     fun setResolution(resolution: ResolutionPref) {
-        _captureConfig.value = _captureConfig.value.copy(resolution = resolution)
+        _captureConfig.value = _captureConfig.value.copy(resolution = resolution, useCustomConfig = true)
     }
 
     fun setLiveStreamMode(enabled: Boolean) {
-        _captureConfig.value = _captureConfig.value.copy(liveStreamMode = enabled)
+        _captureConfig.value = _captureConfig.value.copy(liveStreamMode = enabled, useCustomConfig = true)
     }
 
     fun setUseAria2cOption(enabled: Boolean) {
-        _captureConfig.value = _captureConfig.value.copy(useAria2c = enabled)
+        _captureConfig.value = _captureConfig.value.copy(useAria2c = enabled, useCustomConfig = true)
     }
 
     fun analyzeFirstUrl() {
@@ -235,30 +262,66 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun enqueueInputLinks() {
+        if (_isExpandingPlaylist.value) return
         val cfg = _captureConfig.value
         val urls = extractUrls(cfg.urlInput)
         if (urls.isEmpty()) {
             _snackbarEvents.tryEmit(lMsg(R.string.msg_no_links))
             return
         }
-        val specs = urls.map { url ->
-            val platform = SourcePlatform.detect(url)
-            DownloadRequestSpec(
-                url = url,
-                mode = cfg.mode,
-                videoContainer = cfg.videoContainer,
-                audioContainer = cfg.audioContainer,
-                videoCodec = cfg.videoCodec,
-                audioCodec = cfg.audioCodec,
-                resolution = cfg.resolution,
-                isLiveStream = cfg.liveStreamMode || platform == SourcePlatform.YOUTUBE_LIVE,
-                useAria2c = cfg.useAria2c
-            )
-        }
+
+        val hasPlaylist = urls.any { SourcePlatform.isPlaylistUrl(it) }
         viewModelScope.launch {
+            var expandedFromPlaylist = false
+            val specs = mutableListOf<DownloadRequestSpec>()
+            try {
+                if (hasPlaylist) {
+                    _isExpandingPlaylist.value = true
+                }
+                val currentActive = getActiveQueueCount(queueItems.value)
+                var remainingHeadroom = (settings.value.maxQueueCapacity - currentActive).coerceIn(1, 100)
+
+                for (url in urls) {
+                    val platform = SourcePlatform.detect(url)
+                    val template = DownloadRequestSpec(
+                        url = url,
+                        mode = cfg.mode,
+                        videoContainer = cfg.videoContainer,
+                        audioContainer = cfg.audioContainer,
+                        videoCodec = cfg.videoCodec,
+                        audioCodec = cfg.audioCodec,
+                        resolution = cfg.resolution,
+                        isLiveStream = cfg.liveStreamMode || platform == SourcePlatform.YOUTUBE_LIVE,
+                        useAria2c = cfg.useAria2c
+                    )
+
+                    if (SourcePlatform.isPlaylistUrl(url)) {
+                        val extracted = extractorEngine
+                            .extractPlaylistSpecs(url, template, remainingHeadroom)
+                            .getOrNull()
+                            .orEmpty()
+                        if (extracted.isNotEmpty()) {
+                            expandedFromPlaylist = true
+                            specs.addAll(extracted)
+                            remainingHeadroom = (remainingHeadroom - extracted.size).coerceAtLeast(1)
+                        } else {
+                            specs.add(template)
+                        }
+                    } else {
+                        specs.add(template)
+                    }
+                }
+            } finally {
+                _isExpandingPlaylist.value = false
+            }
+
             val result = queueManager.enqueueBatch(specs)
             val msg = buildString {
-                append(lMsg(R.string.msg_batch_queued, result.addedCount, result.currentQueueCount))
+                if (expandedFromPlaylist) {
+                    append(lMsg(R.string.msg_playlist_queued, result.addedCount, result.currentQueueCount))
+                } else {
+                    append(lMsg(R.string.msg_batch_queued, result.addedCount, result.currentQueueCount))
+                }
                 if (result.skippedDueToLimitCount > 0) {
                     append(lMsg(R.string.msg_batch_skipped, result.skippedDueToLimitCount))
                 }

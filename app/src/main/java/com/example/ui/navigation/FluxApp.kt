@@ -7,10 +7,6 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -18,9 +14,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Folder
@@ -40,7 +33,6 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -51,7 +43,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -115,6 +106,7 @@ fun FluxApp(viewModel: FluxViewModel) {
     val queueItems by viewModel.queueItems.collectAsStateWithLifecycle()
     val completedItems by viewModel.completedItems.collectAsStateWithLifecycle()
     val playingItem by viewModel.playingItem.collectAsStateWithLifecycle()
+    val isExpandingPlaylist by viewModel.isExpandingPlaylist.collectAsStateWithLifecycle()
 
     val activeQueueCount = viewModel.getActiveQueueCount(queueItems)
     val runningCount = viewModel.getRunningCount(queueItems)
@@ -259,41 +251,6 @@ fun FluxApp(viewModel: FluxViewModel) {
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                     },
-                                    actions = {
-                                        Surface(
-                                            modifier = Modifier
-                                                .padding(end = 12.dp)
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .clickable { navigateToTab(QueueRoute) }
-                                                .testTag("topbar_queue_pill"),
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = extras.glassContainer,
-                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                val pillAccent = if (runningCount > 0) extras.accentSecondary else extras.accentPrimary
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(8.dp)
-                                                        .clip(CircleShape)
-                                                        .background(pillAccent)
-                                                )
-                                                Text(
-                                                    text = if (runningCount > 0) {
-                                                        lStr(R.string.active_badge, runningCount)
-                                                    } else {
-                                                        "$activeQueueCount/${settings.maxQueueCapacity}"
-                                                    },
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
-                                            }
-                                        }
-                                    },
                                     colors = TopAppBarDefaults.topAppBarColors(
                                         containerColor = Color.Transparent
                                     )
@@ -345,8 +302,11 @@ fun FluxApp(viewModel: FluxViewModel) {
                                             activeQueueCount = activeQueueCount,
                                             maxQueueLimit = settings.maxQueueCapacity,
                                             runningCount = runningCount,
-                                            detectedLinkCount = detectedLinks.size,
+                                            detectedLinks = detectedLinks,
+                                            isExpandingPlaylist = isExpandingPlaylist,
                                             onUrlChange = viewModel::onUrlInputChange,
+                                            onApplyPreset = viewModel::applyQuickPreset,
+                                            onActivateCustomConfig = viewModel::activateCustomConfig,
                                             onModeChange = viewModel::setMode,
                                             onVideoContainerChange = viewModel::setVideoContainer,
                                             onAudioContainerChange = viewModel::setAudioContainer,

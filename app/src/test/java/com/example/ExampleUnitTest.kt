@@ -4,6 +4,8 @@ import com.example.data.model.FormatOption
 import com.example.data.model.SourcePlatform
 import com.example.data.model.sanitizeMediaFileName
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExampleUnitTest {
@@ -16,6 +18,16 @@ class ExampleUnitTest {
         assertEquals(SourcePlatform.FACEBOOK, SourcePlatform.detect("https://www.facebook.com/reel/987654"))
         assertEquals(SourcePlatform.INSTAGRAM, SourcePlatform.detect("https://www.instagram.com/reel/C12345/"))
         assertEquals(SourcePlatform.GENERIC, SourcePlatform.detect("https://example.com/media/clip.mp4"))
+    }
+
+    @Test
+    fun detectPlaylistUrlsCorrectly() {
+        assertTrue(SourcePlatform.isPlaylistUrl("https://www.youtube.com/playlist?list=PL1234567890"))
+        assertTrue(SourcePlatform.isPlaylistUrl("https://music.youtube.com/playlist?list=OLAK5uy_test"))
+        assertTrue(SourcePlatform.isPlaylistUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLxyz"))
+        assertTrue(SourcePlatform.isPlaylistUrl("https://soundcloud.com/artist-name/sets/my-mix"))
+        assertFalse(SourcePlatform.isPlaylistUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
+        assertFalse(SourcePlatform.isPlaylistUrl("https://www.tiktok.com/@user/video/123456"))
     }
 
     @Test
