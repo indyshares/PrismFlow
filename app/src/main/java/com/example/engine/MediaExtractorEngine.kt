@@ -144,9 +144,9 @@ class MediaExtractorEngine(private val context: Context) {
         request.addOption("--fragment-retries", "5")
         request.addOption("--concurrent-fragments", if (isMemoryConstrained) "1" else "2")
 
-        // Sanitize filenames cleanly so MediaStore export succeeds on any platform title
-        request.addOption("--restrict-filenames")
-        request.addOption("-o", "${stagingDir.absolutePath}/%(title).70s_%(id)s.%(ext)s")
+        // Stage safely with ID while writing UTF-8 info JSON so Thai & Unicode titles export cleanly
+        request.addOption("--write-info-json")
+        request.addOption("-o", "${stagingDir.absolutePath}/stage_%(id)s.%(ext)s")
 
         val customId = entity.customFormatId
         if (!customId.isNullOrBlank()) {

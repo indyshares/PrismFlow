@@ -59,8 +59,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.LocalLiquidExtras
-import com.example.ui.theme.MintActive
-import com.example.ui.theme.SignalCyan
 
 /**
  * Animated organic liquid backdrop with soft drifting radial gradient blobs.
@@ -149,7 +147,7 @@ fun LiquidAmbientBackdrop(
 }
 
 /**
- * Translucent Liquid Morphism card with specular top-left rim highlight and fluid rounded corners.
+ * Translucent Liquid Morphism card with specular top-left rim highlight and crisp contrast separation.
  */
 @Composable
 fun LiquidGlassCard(
@@ -164,9 +162,9 @@ fun LiquidGlassCard(
     val rimBrush = remember(extras, highlightAccent) {
         Brush.linearGradient(
             colors = listOf(
-                highlightAccent?.copy(alpha = 0.55f) ?: extras.specularTop,
+                highlightAccent?.copy(alpha = if (extras.isDark) 0.62f else 0.55f) ?: extras.specularTop,
                 extras.specularBottom,
-                highlightAccent?.copy(alpha = 0.22f) ?: extras.specularBottom
+                highlightAccent?.copy(alpha = if (extras.isDark) 0.28f else 0.30f) ?: extras.specularBottom
             )
         )
     }
@@ -175,7 +173,9 @@ fun LiquidGlassCard(
         modifier = modifier.fillMaxWidth(),
         shape = shape,
         color = extras.glassContainer,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(1.dp, rimBrush),
+        shadowElevation = if (extras.isDark) 2.dp else 4.dp,
         tonalElevation = 0.dp
     ) {
         Column(
@@ -184,7 +184,7 @@ fun LiquidGlassCard(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = if (extras.isDark) 0.05f else 0.35f),
+                            Color.White.copy(alpha = if (extras.isDark) 0.05f else 0.42f),
                             Color.Transparent
                         )
                     )
@@ -197,7 +197,7 @@ fun LiquidGlassCard(
 }
 
 /**
- * Pill-shaped liquid gradient primary CTA with tactile spring compression.
+ * Pill-shaped liquid gradient primary CTA with high-contrast label & tactile spring compression.
  */
 @Composable
 fun LiquidGradientButton(
@@ -206,8 +206,14 @@ fun LiquidGradientButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     icon: ImageVector? = null,
-    colors: List<Color> = listOf(SignalCyan, MintActive)
+    colors: List<Color>? = null
 ) {
+    val extras = LocalLiquidExtras.current
+    val effectiveColors = colors ?: extras.primaryButtonGradient
+    val activeContentColor = extras.onPrimaryButtonGradient
+    val disabledBg = MaterialTheme.colorScheme.surfaceContainerHigh
+    val disabledContent = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -224,14 +230,9 @@ fun LiquidGradientButton(
             .clip(shape)
             .background(
                 brush = if (enabled) {
-                    Brush.horizontalGradient(colors)
+                    Brush.horizontalGradient(effectiveColors)
                 } else {
-                    Brush.horizontalGradient(
-                        listOf(
-                            MaterialTheme.colorScheme.surfaceVariant,
-                            MaterialTheme.colorScheme.surfaceVariant
-                        )
-                    )
+                    Brush.horizontalGradient(listOf(disabledBg, disabledBg))
                 }
             )
             .clickable(
@@ -251,7 +252,7 @@ fun LiquidGradientButton(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (enabled) Color(0xFF001C22) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = if (enabled) activeContentColor else disabledContent,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -259,7 +260,7 @@ fun LiquidGradientButton(
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                color = if (enabled) Color(0xFF001C22) else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (enabled) activeContentColor else disabledContent,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -268,16 +269,20 @@ fun LiquidGradientButton(
 }
 
 /**
- * Smooth animated liquid gradient progress bar.
+ * Smooth animated liquid gradient progress bar with crisp visible track in both Dark & Light modes.
  */
 @Composable
 fun LiquidProgressTrack(
     progress: Float,
-    colorStart: Color = SignalCyan,
-    colorEnd: Color = MintActive,
+    colorStart: Color? = null,
+    colorEnd: Color? = null,
     modifier: Modifier = Modifier,
     height: Dp = 8.dp
 ) {
+    val extras = LocalLiquidExtras.current
+    val start = colorStart ?: extras.accentPrimary
+    val end = colorEnd ?: extras.accentSecondary
+
     val animatedProgress by animateFloatAsState(
         targetValue = progress.coerceIn(0f, 1f),
         animationSpec = spring(stiffness = Spring.StiffnessLow),
@@ -289,7 +294,7 @@ fun LiquidProgressTrack(
             .fillMaxWidth()
             .height(height)
             .clip(RoundedCornerShape(999.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+            .background(extras.trackBackground)
     ) {
         if (animatedProgress > 0f) {
             Box(
@@ -297,7 +302,7 @@ fun LiquidProgressTrack(
                     .fillMaxWidth(animatedProgress)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Brush.horizontalGradient(listOf(colorStart, colorEnd)))
+                    .background(Brush.horizontalGradient(listOf(start, end)))
             )
         }
     }
@@ -312,7 +317,7 @@ data class LiquidNavItem(
 )
 
 /**
- * Floating Liquid Glass Pill Dock with spring-morphing active bubble and safe NavigationBars insets.
+ * Floating Liquid Glass Pill Dock with spring-morphing active bubble and crisp contrast.
  */
 @Composable
 fun LiquidFloatingNavBar(
@@ -338,10 +343,10 @@ fun LiquidFloatingNavBar(
             shape = RoundedCornerShape(999.dp),
             color = extras.glassDock,
             border = BorderStroke(
-                1.dp,
+                1.2.dp,
                 Brush.linearGradient(listOf(extras.specularTop, extras.specularBottom))
             ),
-            shadowElevation = 12.dp
+            shadowElevation = 14.dp
         ) {
             BoxWithConstraints(
                 modifier = Modifier
@@ -368,8 +373,8 @@ fun LiquidFloatingNavBar(
                         .background(
                             Brush.horizontalGradient(
                                 listOf(
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
-                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f)
+                                    extras.accentPrimary.copy(alpha = if (extras.isDark) 0.24f else 0.16f),
+                                    extras.accentSecondary.copy(alpha = if (extras.isDark) 0.22f else 0.14f)
                                 )
                             )
                         )
@@ -380,7 +385,7 @@ fun LiquidFloatingNavBar(
                         val selected = index == safeSelected
                         val contentColor by animateColorAsState(
                             targetValue = if (selected) {
-                                MaterialTheme.colorScheme.primary
+                                extras.accentPrimary
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
@@ -404,8 +409,8 @@ fun LiquidFloatingNavBar(
                                     BadgedBox(
                                         badge = {
                                             Badge(
-                                                containerColor = MintActive,
-                                                contentColor = Color(0xFF002114)
+                                                containerColor = extras.accentSecondary,
+                                                contentColor = if (extras.isDark) Color(0xFF002114) else Color.White
                                             ) {
                                                 Text("${item.badgeCount}")
                                             }
@@ -430,7 +435,7 @@ fun LiquidFloatingNavBar(
                                 Text(
                                     text = item.label,
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
                                     ),
                                     color = contentColor,
                                     maxLines = 1

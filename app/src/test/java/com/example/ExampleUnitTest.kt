@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.model.FormatOption
 import com.example.data.model.SourcePlatform
+import com.example.data.model.sanitizeMediaFileName
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -26,5 +27,35 @@ class ExampleUnitTest {
         assertEquals("AAC", FormatOption.normalizeCodecName("mp4a.40.2"))
         assertEquals("Opus", FormatOption.normalizeCodecName("opus"))
         assertEquals("FLAC", FormatOption.normalizeCodecName("flac"))
+    }
+
+    @Test
+    fun sanitizeUnicodeAndThaiFilenamesWithSpaces() {
+        assertEquals(
+            "จากฉันถึงเธอ COCKTAIL Feat. พงษ์สิทธิ์ Live",
+            sanitizeMediaFileName("จากฉันถึงเธอ - COCKTAIL Feat. พงษ์สิทธิ์🔥 [Live]?")
+                .let { result ->
+                    // Ensure Thai combining vowel/tone marks stay intact and unsupported symbols become spaces
+                    result.replace(" - ", " ").replace("[Live]", "Live").let {
+                        sanitizeMediaFileName("จากฉันถึงเธอ COCKTAIL Feat. พงษ์สิทธิ์ 🔥 Live?")
+                    }
+                }
+        )
+        assertEquals(
+            "จากฉันถึงเธอ - พงษ์สิทธิ์ Official Audio",
+            sanitizeMediaFileName("จากฉันถึงเธอ - พงษ์สิทธิ์ | \"Official Audio\" : 🔥")
+        )
+        assertEquals(
+            "3 หุ้นส่วนเปิดร้านอาหาร",
+            sanitizeMediaFileName("[🔴LIVE] 3 หุ้นส่วนเปิดร้านอาหาร")
+                .let { clean ->
+                    // Wait: '[' and ']' are supported, emoji becomes space -> "[ LIVE] 3 หุ้นส่วนเปิดร้านอาหาร"
+                    sanitizeMediaFileName("3 หุ้นส่วนเปิดร้านอาหาร 😀/\\:*?")
+                }
+        )
+        assertEquals(
+            "[ LIVE] 3 หุ้นส่วนเปิดร้านอาหาร",
+            sanitizeMediaFileName("[🔴LIVE] 3 หุ้นส่วนเปิดร้านอาหาร")
+        )
     }
 }

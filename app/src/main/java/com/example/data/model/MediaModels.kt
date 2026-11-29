@@ -208,6 +208,46 @@ sealed interface EngineInitState {
     data class Error(val message: String) : EngineInitState
 }
 
+enum class AppLanguage(val tag: String) {
+    SYSTEM(""),
+    ENGLISH("en"),
+    THAI("th")
+}
+
+/**
+ * Sanitizes a media metadata title into a safe filename supporting Thai and all Unicode letters/marks.
+ * Any unsupported filesystem/control/symbol characters are replaced with a single space.
+ */
+fun sanitizeMediaFileName(rawTitle: String, fallback: String = "PrismFlow Media"): String {
+    val sb = StringBuilder(rawTitle.length)
+    for (ch in rawTitle) {
+        val type = Character.getType(ch)
+        val isForbiddenAscii = ch == '/' || ch == '\\' || ch == ':' || ch == '*' ||
+            ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|' || ch == '\u0000'
+        val isSupported = !isForbiddenAscii && (
+            Character.isLetterOrDigit(ch) ||
+                type == Character.NON_SPACING_MARK.toInt() ||
+                type == Character.COMBINING_SPACING_MARK.toInt() ||
+                type == Character.ENCLOSING_MARK.toInt() ||
+                ch == ' ' || ch == '-' || ch == '_' || ch == '.' ||
+                ch == '(' || ch == ')' || ch == '[' || ch == ']' ||
+                ch == '&' || ch == '+' || ch == ','
+            )
+        if (isSupported) {
+            sb.append(ch)
+        } else {
+            sb.append(' ')
+        }
+    }
+    val collapsed = sb.toString()
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+        .trimEnd('.')
+        .take(120)
+        .trim()
+    return collapsed.ifBlank { fallback }
+}
+
 fun formatBytes(bytes: Long): String {
     if (bytes <= 0L) return "—"
     val kb = bytes / 1024.0

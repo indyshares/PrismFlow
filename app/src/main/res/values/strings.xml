@@ -4,16 +4,117 @@
     <string name="nav_queue">Queue</string>
     <string name="nav_library">Library</string>
     <string name="nav_engine">Engine</string>
+
     <string name="hero_title">Universal Media Engine</string>
     <string name="hero_subtitle">Open-source yt-dlp + FFmpeg + aria2c with memory-guarded 100-item queue</string>
+    <string name="engine_ready">Engine Ready</string>
+    <string name="engine_booting">Booting…</string>
+    <string name="engine_standby">Standby</string>
+    <string name="engine_error">Init Error</string>
+
+    <string name="quick_grab_title">Quick Grab</string>
+    <string name="quick_grab_subtitle">Paste single or batch URLs (up to 100)</string>
+    <string name="links_detected">%1$d link(s)</string>
     <string name="url_input_hint">Paste video or batch links (YouTube, Shorts, Live, TikTok, FB/IG Reels…)</string>
-    <string name="action_paste">Paste</string>
-    <string name="action_analyze">Analyze</string>
-    <string name="action_add_queue">Add to Queue</string>
+    <string name="action_paste">Paste Link</string>
+    <string name="action_analyze">Inspect</string>
+    <string name="action_add_queue">Download &amp; Convert</string>
+    <string name="action_queue_batch">Queue %1$d Links</string>
+    <string name="one_tap_presets">One-Tap Presets</string>
+    <string name="preset_best_4k">Best 4K</string>
+    <string name="preset_best_4k_sub">Auto MP4</string>
+    <string name="preset_1080p">1080p HD</string>
+    <string name="preset_1080p_sub">H.264 MP4</string>
+    <string name="preset_mp3">MP3 Audio</string>
+    <string name="preset_mp3_sub">320k MP3</string>
+    <string name="preset_flac">Hi-Fi FLAC</string>
+    <string name="preset_flac_sub">Lossless</string>
+
+    <string name="codec_studio_title">Custom Codec &amp; Live Studio</string>
+    <string name="mode_video_audio">Video+Audio</string>
+    <string name="mode_audio">Audio</string>
+    <string name="mode_video_only">Video Only</string>
+    <string name="label_resolution">Resolution</string>
+    <string name="label_video_codec">Video Codec (FFmpeg / yt-dlp)</string>
+    <string name="label_video_container">Video Container</string>
+    <string name="label_audio_codec">Audio Codec</string>
+    <string name="label_audio_format">Audio Format (Auto Convert)</string>
+    <string name="live_capture_title">Live Stream Capture</string>
+    <string name="live_capture_sub">HLS MPEG-TS &amp; live-from-start</string>
+    <string name="aria2c_title">aria2c Accelerator</string>
+    <string name="aria2c_sub">Multi-connection HTTP engine</string>
+    <string name="save_default">Save as Default</string>
+    <string name="sheet_queue_best">Queue with Selected Studio Presets</string>
+    <string name="filter_all_count">All (%1$d)</string>
+    <string name="filter_video">Video</string>
+    <string name="filter_audio">Audio</string>
+    <string name="btn_queue">Queue</string>
+
+    <string name="ram_guard_label">RAM Guard • %1$s</string>
+    <string name="free_ram_label">Free RAM %1$d / %2$d MB</string>
+    <string name="workers_label">Workers %1$d/%2$d</string>
+    <string name="active_badge">%1$d active</string>
+
     <string name="action_pause_all">Pause All</string>
     <string name="action_resume_all">Resume All</string>
-    <string name="action_clear_done">Clear Done</string>
+    <string name="action_clear_done">Clear</string>
+    <string name="empty_queue_title">Queue is Clear</string>
+    <string name="empty_queue_desc">Queue up to 100 links from YouTube, Shorts, Live, TikTok, Facebook Reels, or Instagram Reels. RAM Guard adapts active threads smoothly so your device stays fast.</string>
+    <string name="empty_queue_cta">Grab Media Links</string>
+
+    <string name="library_search_hint">Search downloaded video or audio…</string>
+    <string name="empty_library_title">No Saved Media Yet</string>
+    <string name="empty_library_desc">Completed downloads are saved to Downloads/PrismFlow and indexed here for instant playback with Jetpack Media3.</string>
+    <string name="btn_play_now">Play Now</string>
+
+    <string name="player_open_with">Open With…</string>
+    <string name="player_share">Share</string>
+    <string name="player_speed">Speed %1$sx</string>
+    <string name="player_eq_title">Equalizer &amp; Bass Boost</string>
+    <string name="player_eq_bass">Bass Boost</string>
+    <string name="player_eq_unavailable">Hardware Equalizer unavailable on this output</string>
+    <string name="player_loop_on">Loop: On</string>
+    <string name="player_loop_off">Loop: Off</string>
+    <string name="player_fullscreen">Fullscreen</string>
+    <string name="player_exit_fullscreen">Exit Fullscreen</string>
+
+    <string name="engine_language_title">App Language</string>
+    <string name="engine_language_sub">Switch UI between English and Thai immediately</string>
+    <string name="lang_system">System</string>
+    <string name="lang_english">English</string>
+    <string name="lang_thai">ไทย</string>
+    <string name="engine_queue_guard_title">Queue &amp; Memory Guard</string>
+    <string name="engine_ram_guard_switch">Adaptive RAM Guard (Anti-Freeze)</string>
+    <string name="engine_ram_guard_sub">Automatically throttles worker threads when free RAM drops to prevent device lag or OOM</string>
+    <string name="engine_max_concurrent">Max Concurrent Downloads</string>
+    <string name="engine_threads_count">%1$d thread(s)</string>
+    <string name="engine_queue_limit">Queue Capacity Limit</string>
+    <string name="engine_queue_limit_val">%1$d / 100 items</string>
+    <string name="engine_defaults_title">Downloader &amp; Studio Theme</string>
+    <string name="engine_aria2c_default">aria2c Multi-Connection Default</string>
+    <string name="engine_aria2c_default_sub">Accelerate HTTP/HTTPS streams using open-source aria2c</string>
+    <string name="engine_live_default">Capture Live Streams From Start</string>
+    <string name="engine_live_default_sub">Use --live-from-start and MPEG-TS buffering for YouTube Live &amp; Twitch</string>
+    <string name="engine_dark_mode">Liquid Studio Dark Mode</string>
+    <string name="engine_dark_mode_sub">Translucent obsidian glass palette</string>
+    <string name="engine_oss_title">100% Open-Source Stack &amp; Codecs</string>
+
     <string name="notif_channel_downloads_name">Active Downloads</string>
     <string name="notif_channel_downloads_desc">Progress and queue status for media downloads</string>
+    <string name="notif_title_single">%1$s</string>
+    <string name="notif_title_multi">Downloading (%1$d active) • %2$d%%</string>
+    <string name="notif_status_line">%1$s • %2$d%% • RAM: %3$s</string>
+    <string name="notif_action_pause_all">Pause All</string>
+
+    <string name="msg_link_imported">Link imported from share sheet</string>
+    <string name="msg_paste_valid">Paste a valid http/https media link first</string>
+    <string name="msg_no_links">No valid http/https links found</string>
+    <string name="msg_added_queue">Added \"%1$s\" to queue (%2$d/100)</string>
+    <string name="msg_queue_full">Queue limit reached (%1$d/100)</string>
+    <string name="msg_batch_queued">Queued %1$d link(s) • %2$d/100 slots</string>
+    <string name="msg_batch_skipped"> • %1$d skipped (100-item limit)</string>
+    <string name="msg_presets_saved">Saved codec &amp; format presets as default</string>
+    <string name="msg_no_player_app">No compatible player app found for this file</string>
+
     <string name="developed_by_indyshares">Developed by IndyShares</string>
 </resources>

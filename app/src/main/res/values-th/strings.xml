@@ -1,0 +1,120 @@
+<resources>
+    <string name="app_name">PrismFlow</string>
+    <string name="nav_capture">ดึงลิงก์</string>
+    <string name="nav_queue">คิวโหลด</string>
+    <string name="nav_library">คลังสื่อ</string>
+    <string name="nav_engine">เอนจิน</string>
+
+    <string name="hero_title">เครื่องมือสื่อโอเพนซอร์สครบวงจร</string>
+    <string name="hero_subtitle">yt-dlp + FFmpeg + aria2c พร้อมระบบคิว 100 รายการและตัวคุมแรม</string>
+    <string name="engine_ready">พร้อมทำงาน</string>
+    <string name="engine_booting">กำลังเริ่ม…</string>
+    <string name="engine_standby">สแตนด์บาย</string>
+    <string name="engine_error">เริ่มไม่สำเร็จ</string>
+
+    <string name="quick_grab_title">วางลิงก์ด่วน</string>
+    <string name="quick_grab_subtitle">วางลิงก์เดียวหรือหลายลิงก์พร้อมกัน (สูงสุด 100)</string>
+    <string name="links_detected">พบ %1$d ลิงก์</string>
+    <string name="url_input_hint">วางลิงก์วิดีโอหรือหลายลิงก์ (YouTube, Shorts, Live, TikTok, FB/IG Reels…)</string>
+    <string name="action_paste">วางลิงก์</string>
+    <string name="action_analyze">วิเคราะห์</string>
+    <string name="action_add_queue">ดาวน์โหลดและแปลงไฟล์</string>
+    <string name="action_queue_batch">เพิ่มเข้าคิว %1$d ลิงก์</string>
+    <string name="one_tap_presets">พรีเซ็ตแตะเดียว</string>
+    <string name="preset_best_4k">ชัดสุด 4K</string>
+    <string name="preset_best_4k_sub">MP4 อัตโนมัติ</string>
+    <string name="preset_1080p">1080p มาตรฐาน</string>
+    <string name="preset_1080p_sub">H.264 MP4</string>
+    <string name="preset_mp3">เสียง MP3</string>
+    <string name="preset_mp3_sub">320k MP3</string>
+    <string name="preset_flac">Hi-Fi FLAC</string>
+    <string name="preset_flac_sub">เสียงไม่บีบอัด</string>
+
+    <string name="codec_studio_title">ตั้งค่า Codec และไลฟ์สตรีม</string>
+    <string name="mode_video_audio">วิดีโอ+เสียง</string>
+    <string name="mode_audio">เสียงเท่านั้น</string>
+    <string name="mode_video_only">ภาพอย่างเดียว</string>
+    <string name="label_resolution">ความละเอียด</string>
+    <string name="label_video_codec">Codec วิดีโอ (FFmpeg / yt-dlp)</string>
+    <string name="label_video_container">ฟอร์แมตไฟล์วิดีโอ</string>
+    <string name="label_audio_codec">Codec เสียง</string>
+    <string name="label_audio_format">ฟอร์แมตไฟล์เสียง (แปลงอัตโนมัติ)</string>
+    <string name="live_capture_title">บันทึกไลฟ์สตรีม</string>
+    <string name="live_capture_sub">รองรับ HLS MPEG-TS และบันทึกตั้งแต่ต้นไลฟ์</string>
+    <string name="aria2c_title">ตัวเร่งความเร็ว aria2c</string>
+    <string name="aria2c_sub">โหลดแบบหลายการเชื่อมต่อพร้อมกัน</string>
+    <string name="save_default">ตั้งเป็นค่าเริ่มต้น</string>
+    <string name="sheet_queue_best">เพิ่มเข้าคิวตามพรีเซ็ตที่เลือก</string>
+    <string name="filter_all_count">ทั้งหมด (%1$d)</string>
+    <string name="filter_video">วิดีโอ</string>
+    <string name="filter_audio">เสียง</string>
+    <string name="btn_queue">เข้าคิว</string>
+
+    <string name="ram_guard_label">คุมแรม • %1$s</string>
+    <string name="free_ram_label">แรมว่าง %1$d / %2$d MB</string>
+    <string name="workers_label">ตัวโหลด %1$d/%2$d</string>
+    <string name="active_badge">กำลังโหลด %1$d</string>
+
+    <string name="action_pause_all">พักทั้งหมด</string>
+    <string name="action_resume_all">โหลดต่อทั้งหมด</string>
+    <string name="action_clear_done">ล้างรายการ</string>
+    <string name="empty_queue_title">ยังไม่มีรายการในคิว</string>
+    <string name="empty_queue_desc">เพิ่มลิงก์ได้สูงสุด 100 คิวจาก YouTube, Shorts, Live, TikTok, Facebook Reels และ Instagram Reels โดย RAM Guard จะปรับความเร็วตามแรมเครื่องอัตโนมัติ</string>
+    <string name="empty_queue_cta">ไปหน้าวางลิงก์</string>
+
+    <string name="library_search_hint">ค้นหาวิดีโอหรือเพลงที่โหลดแล้ว…</string>
+    <string name="empty_library_title">ยังไม่มีไฟล์ที่ดาวน์โหลด</string>
+    <string name="empty_library_desc">ไฟล์ที่โหลดเสร็จจะถูกบันทึกใน Downloads/PrismFlow และแสดงที่นี่เพื่อเปิดเล่นด้วย Jetpack Media3</string>
+    <string name="btn_play_now">เล่นไฟล์</string>
+
+    <string name="player_open_with">เล่นด้วย…</string>
+    <string name="player_share">แชร์</string>
+    <string name="player_speed">ความเร็ว %1$sx</string>
+    <string name="player_eq_title">อีควอไลเซอร์ &amp; เบสบูสต์</string>
+    <string name="player_eq_bass">เร่งเสียงเบส</string>
+    <string name="player_eq_unavailable">อุปกรณ์นี้ไม่รองรับอีควอไลเซอร์ฮาร์ดแวร์</string>
+    <string name="player_loop_on">เล่นวน: เปิด</string>
+    <string name="player_loop_off">เล่นวน: ปิด</string>
+    <string name="player_fullscreen">เต็มจอ</string>
+    <string name="player_exit_fullscreen">ย่อจอ</string>
+
+    <string name="engine_language_title">ภาษาของแอป (Language)</string>
+    <string name="engine_language_sub">สลับภาษาไทยและภาษาอังกฤษได้ทันที</string>
+    <string name="lang_system">ตามระบบ</string>
+    <string name="lang_english">English</string>
+    <string name="lang_thai">ไทย</string>
+    <string name="engine_queue_guard_title">ระบบคิวและตัวคุมแรม</string>
+    <string name="engine_ram_guard_switch">เปิด RAM Guard ป้องกันเครื่องค้าง</string>
+    <string name="engine_ram_guard_sub">ลดจำนวนเธรดดาวน์โหลดอัตโนมัติเมื่อแรมเหลือน้อย เพื่อไม่ให้เครื่องหน่วงหรือเด้ง</string>
+    <string name="engine_max_concurrent">จำนวนดาวน์โหลดพร้อมกันสูงสุด</string>
+    <string name="engine_threads_count">%1$d เธรด</string>
+    <string name="engine_queue_limit">ความจุคิวสูงสุด</string>
+    <string name="engine_queue_limit_val">%1$d / 100 รายการ</string>
+    <string name="engine_defaults_title">ค่าเริ่มต้นตัวโหลดและธีม</string>
+    <string name="engine_aria2c_default">ใช้ aria2c เป็นค่าเริ่มต้น</string>
+    <string name="engine_aria2c_default_sub">เร่งสตรีม HTTP/HTTPS ด้วยตัวโหลดโอเพนซอร์ส aria2c</string>
+    <string name="engine_live_default">บันทึกไลฟ์สตรีมตั้งแต่เริ่มต้น</string>
+    <string name="engine_live_default_sub">ใช้ --live-from-start และ MPEG-TS สำหรับ YouTube Live และ Twitch</string>
+    <string name="engine_dark_mode">ธีมมืด Liquid Studio</string>
+    <string name="engine_dark_mode_sub">โทนกระจกโปร่งแสงความคมชัดสูง</string>
+    <string name="engine_oss_title">สถาปัตยกรรมโอเพนซอร์สและโคเดก 100%</string>
+
+    <string name="notif_channel_downloads_name">การดาวน์โหลดที่กำลังทำงาน</string>
+    <string name="notif_channel_downloads_desc">ความคืบหน้าและสถานะคิวดาวน์โหลดสื่อ</string>
+    <string name="notif_title_single">%1$s</string>
+    <string name="notif_title_multi">กำลังโหลด (%1$d งาน) • %2$d%%</string>
+    <string name="notif_status_line">%1$s • %2$d%% • แรม: %3$s</string>
+    <string name="notif_action_pause_all">พักทั้งหมด</string>
+
+    <string name="msg_link_imported">นำเข้าลิงก์จากเมนูแชร์แล้ว</string>
+    <string name="msg_paste_valid">กรุณาวางลิงก์ http/https ให้ถูกต้องก่อน</string>
+    <string name="msg_no_links">ไม่พบลิงก์ http/https ที่ใช้งานได้</string>
+    <string name="msg_added_queue">เพิ่ม \"%1$s\" เข้าคิวแล้ว (%2$d/100)</string>
+    <string name="msg_queue_full">คิวเต็มแล้ว (%1$d/100)</string>
+    <string name="msg_batch_queued">เพิ่มเข้าคิว %1$d ลิงก์ • %2$d/100 ช่อง</string>
+    <string name="msg_batch_skipped"> • ข้าม %1$d ลิงก์ (ครบ 100 คิว)</string>
+    <string name="msg_presets_saved">บันทึกค่าเริ่มต้นของโคเดกและฟอร์แมตแล้ว</string>
+    <string name="msg_no_player_app">ไม่พบแอปเล่นสื่อที่รองรับไฟล์นี้ในเครื่อง</string>
+
+    <string name="developed_by_indyshares">Developed by IndyShares</string>
+</resources>

@@ -53,10 +53,15 @@ class DownloadQueueManager(
     @Volatile
     private var isQueuePausedGlobally = false
 
+    @Volatile
+    private var lastNotifUpdateMs = 0L
+
     data class LiveProgressSnapshot(
         val progress: Float,
         val etaSeconds: Long,
-        val statusLine: String
+        val statusLine: String,
+        val title: String = "",
+        val isIndeterminate: Boolean = false
     )
 
     init {
@@ -206,7 +211,7 @@ class DownloadQueueManager(
                 val telemetry = memoryMonitor.sampleNow()
                 val allowedWorkers = telemetry.effectiveConcurrency
                 if (allowedWorkers <= 0) {
-                    updateForegroundServiceState(activeJobs.size, telemetry.pressureLevel)
+                    updateForegroundServiceState(activeJobs.size, telemetry.pressureLevel, force = true)
                     return@withLock
                 }
 
@@ -244,16 +249,28 @@ class DownloadQueueManager(
         }
 
         try {
+            var currentItem = dao.getById(itemId) ?: initialItem
+            _liveProgressOverlay.value = _liveProgressOverlay.value + (
+                itemId to LiveProgressSnapshot(0f, 0L, "Initializing engine…", currentItem.title, isIndeterminate = true)
+                )
             dao.updateStatus(itemId, DownloadStatus.ANALYZING.name, "Initializing open-source engine…")
+            updateForegroundServiceState(activeJobs.size, memoryMonitor.telemetry.value.pressureLevel, force = true)
+
             val initialized = extractorEngine.ensureInitialized()
             if (!initialized) {
                 throw IllegalStateException("Could not initialize yt-dlp/FFmpeg engine")
             }
 
             // Enrich title/thumbnail/duration if item was quick-added from URL
-            var currentItem = dao.getById(itemId) ?: initialItem
+            currentItem = dao.getById(itemId) ?: currentItem
             if (currentItem.thumbnailUrl.isNullOrBlank()) {
-                dao.updateStatus(itemId, DownloadStatus.ANALYZING.name, "Fetching stream metadata…")
+                val analyzingStatus = "Fetching stream metadata…"
+                _liveProgressOverlay.value = _liveProgressOverlay.value + (
+                    itemId to LiveProgressSnapshot(0f, 0L, analyzingStatus, currentItem.title, isIndeterminate = true)
+                    )
+                dao.updateStatus(itemId, DownloadStatus.ANALYZING.name, analyzingStatus)
+                updateForegroundServiceState(activeJobs.size, memoryMonitor.telemetry.value.pressureLevel, force = true)
+
                 extractorEngine.analyzeUrl(currentItem.url).onSuccess { meta ->
                     currentItem = currentItem.copy(
                         title = meta.title,
@@ -271,27 +288,43 @@ class DownloadQueueManager(
             val processId = "flux_proc_${itemId}_${System.currentTimeMillis()}"
             processIds[itemId] = processId
 
-            dao.updateStatus(itemId, DownloadStatus.DOWNLOADING.name, "Connecting to ${currentItem.platform.displayName}…")
+            val connectingStatus = "Connecting to ${currentItem.platform.displayName}…"
+            _liveProgressOverlay.value = _liveProgressOverlay.value + (
+                itemId to LiveProgressSnapshot(0f, 0L, connectingStatus, currentItem.title, isIndeterminate = true)
+                )
+            dao.updateStatus(itemId, DownloadStatus.DOWNLOADING.name, connectingStatus)
+            updateForegroundServiceState(activeJobs.size, memoryMonitor.telemetry.value.pressureLevel, force = true)
 
             var lastDbWriteTime = 0L
             YoutubeDL.getInstance().execute(request, processId) { progress, etaInSeconds, line ->
-                val clamped = progress.coerceIn(0f, 100f)
-                val cleanLine = line.trim().take(90)
+                val rawProgress = if (progress.isNaN()) -1f else progress
+                val clamped = if (rawProgress < 0f) 0f else rawProgress.coerceIn(0f, 100f)
+                val cleanLine = line.trim().take(120)
                 val isMuxing = cleanLine.contains("ffmpeg", ignoreCase = true) ||
                     cleanLine.contains("Merger", ignoreCase = true) ||
-                    cleanLine.contains("ExtractAudio", ignoreCase = true)
+                    cleanLine.contains("ExtractAudio", ignoreCase = true) ||
+                    cleanLine.contains("Fixup", ignoreCase = true)
 
                 val displayLine = when {
-                    isMuxing -> "FFmpeg processing codecs…"
+                    isMuxing -> "FFmpeg converting & merging…"
                     cleanLine.isNotBlank() -> cleanLine
-                    else -> "Downloading ${clamped.toInt()}%"
+                    rawProgress >= 0f -> "Downloading ${clamped.toInt()}%"
+                    else -> "Preparing stream…"
                 }
 
                 _liveProgressOverlay.value = _liveProgressOverlay.value + (
-                    itemId to LiveProgressSnapshot(clamped, etaInSeconds, displayLine)
+                    itemId to LiveProgressSnapshot(
+                        progress = if (isMuxing && clamped <= 0f) 99f else clamped,
+                        etaSeconds = etaInSeconds,
+                        statusLine = displayLine,
+                        title = currentItem.title,
+                        isIndeterminate = isMuxing || rawProgress < 0f
                     )
+                )
 
                 val now = System.currentTimeMillis()
+                updateForegroundServiceState(activeJobs.size, memoryMonitor.telemetry.value.pressureLevel, force = isMuxing)
+
                 if (now - lastDbWriteTime > 450L) {
                     lastDbWriteTime = now
                     scope.launch {
@@ -304,13 +337,46 @@ class DownloadQueueManager(
                 }
             }
 
+            // Recover full Unicode/Thai metadata title & details from yt-dlp .info.json
+            val infoJsonFile = stagingDir.listFiles()
+                ?.firstOrNull { it.isFile && it.name.endsWith(".info.json") }
+            if (infoJsonFile != null) {
+                runCatching {
+                    val json = org.json.JSONObject(infoJsonFile.readText(Charsets.UTF_8))
+                    val jsonTitle = json.optString("title").takeIf { it.isNotBlank() }
+                    val jsonUploader = json.optString("uploader").takeIf { it.isNotBlank() }
+                        ?: json.optString("channel").takeIf { it.isNotBlank() }
+                    val jsonThumb = json.optString("thumbnail").takeIf { it.isNotBlank() }
+                    val jsonDuration = json.optLong("duration", 0L).coerceAtLeast(0L)
+                    currentItem = (dao.getById(itemId) ?: currentItem).copy(
+                        title = jsonTitle ?: currentItem.title,
+                        uploader = jsonUploader ?: currentItem.uploader,
+                        thumbnailUrl = currentItem.thumbnailUrl ?: jsonThumb,
+                        durationSec = if (currentItem.durationSec > 0L) currentItem.durationSec else jsonDuration
+                    )
+                    dao.update(currentItem)
+                }
+                runCatching { infoJsonFile.delete() }
+            }
+
             val outputFile = stagingDir.listFiles()
-                ?.filter { it.isFile && it.length() > 0L && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") }
+                ?.filter {
+                    it.isFile && it.length() > 0L &&
+                        !it.name.endsWith(".part") &&
+                        !it.name.endsWith(".ytdl") &&
+                        !it.name.endsWith(".info.json")
+                }
                 ?.maxByOrNull { it.lastModified() }
                 ?: throw IllegalStateException("Download completed but output file was empty")
 
-            dao.updateStatus(itemId, DownloadStatus.REMUXING.name, "Exporting to Downloads/PrismFlow…")
-            val exported = exporter.exportToDownloads(outputFile)
+            val exportingStatus = "Saving to Downloads/PrismFlow…"
+            _liveProgressOverlay.value = _liveProgressOverlay.value + (
+                itemId to LiveProgressSnapshot(100f, 0L, exportingStatus, currentItem.title, isIndeterminate = true)
+                )
+            dao.updateStatus(itemId, DownloadStatus.REMUXING.name, exportingStatus)
+            updateForegroundServiceState(activeJobs.size, memoryMonitor.telemetry.value.pressureLevel, force = true)
+
+            val exported = exporter.exportToDownloads(outputFile, preferredTitle = currentItem.title)
 
             val finished = (dao.getById(itemId) ?: currentItem).copy(
                 statusName = DownloadStatus.COMPLETED.name,
@@ -370,13 +436,34 @@ class DownloadQueueManager(
         }
     }
 
-    private fun updateForegroundServiceState(activeCount: Int, pressure: MemoryPressureLevel) {
+    private fun updateForegroundServiceState(
+        activeCount: Int,
+        pressure: MemoryPressureLevel,
+        force: Boolean = false
+    ) {
         if (activeCount <= 0) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastNotifUpdateMs < 550L) return
+        lastNotifUpdateMs = now
+
+        val snapshots = _liveProgressOverlay.value.values.toList()
+        val leadSnapshot = snapshots.firstOrNull { !it.isIndeterminate } ?: snapshots.firstOrNull()
+        val avgProgress = if (snapshots.isNotEmpty() && snapshots.any { !it.isIndeterminate }) {
+            snapshots.filter { !it.isIndeterminate }.map { it.progress }.average().toInt().coerceIn(0, 100)
+        } else {
+            -1
+        }
+        val title = leadSnapshot?.title.orEmpty()
+        val statusText = leadSnapshot?.statusLine.orEmpty()
+
         runCatching {
             val intent = Intent(context, DownloadForegroundService::class.java).apply {
                 action = DownloadForegroundService.ACTION_UPDATE
                 putExtra(DownloadForegroundService.EXTRA_ACTIVE_COUNT, activeCount)
                 putExtra(DownloadForegroundService.EXTRA_PRESSURE, pressure.label)
+                putExtra(DownloadForegroundService.EXTRA_TITLE, title)
+                putExtra(DownloadForegroundService.EXTRA_STATUS_TEXT, statusText)
+                putExtra(DownloadForegroundService.EXTRA_PROGRESS, avgProgress)
             }
             context.startService(intent)
         }

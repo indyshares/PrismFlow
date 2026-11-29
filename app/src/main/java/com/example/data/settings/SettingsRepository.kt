@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.AppLanguage
 import com.example.data.model.AudioCodecPref
 import com.example.data.model.AudioContainer
 import com.example.data.model.DownloadMode
@@ -31,7 +32,8 @@ data class EngineSettings(
     val defaultResolution: ResolutionPref = ResolutionPref.BEST,
     val useAria2c: Boolean = false,
     val liveFromStart: Boolean = true,
-    val darkMode: Boolean = true
+    val darkMode: Boolean = true,
+    val appLanguage: AppLanguage = AppLanguage.SYSTEM
 )
 
 class SettingsRepository(private val context: Context) {
@@ -48,6 +50,7 @@ class SettingsRepository(private val context: Context) {
         val USE_ARIA2C = booleanPreferencesKey("use_aria2c")
         val LIVE_FROM_START = booleanPreferencesKey("live_from_start")
         val DARK_MODE = booleanPreferencesKey("dark_mode")
+        val APP_LANGUAGE = stringPreferencesKey("app_language")
     }
 
     val settingsFlow: Flow<EngineSettings> = context.settingsDataStore.data.map { prefs ->
@@ -63,7 +66,8 @@ class SettingsRepository(private val context: Context) {
             defaultResolution = enumOrDefault(prefs[Keys.DEFAULT_RESOLUTION], ResolutionPref.BEST),
             useAria2c = prefs[Keys.USE_ARIA2C] ?: false,
             liveFromStart = prefs[Keys.LIVE_FROM_START] ?: true,
-            darkMode = prefs[Keys.DARK_MODE] ?: true
+            darkMode = prefs[Keys.DARK_MODE] ?: true,
+            appLanguage = enumOrDefault(prefs[Keys.APP_LANGUAGE], AppLanguage.SYSTEM)
         )
     }
 
@@ -89,6 +93,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setDarkMode(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.DARK_MODE] = enabled }
+    }
+
+    suspend fun setAppLanguage(language: AppLanguage) {
+        context.settingsDataStore.edit { it[Keys.APP_LANGUAGE] = language.name }
     }
 
     suspend fun updateDefaultPresets(

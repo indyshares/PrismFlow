@@ -1,11 +1,14 @@
 package com.example.ui
 
 import android.app.Application
+import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.FluxDlApplication
+import com.example.R
 import com.example.data.db.DownloadEntity
 import com.example.data.model.AnalyzedMedia
+import com.example.data.model.AppLanguage
 import com.example.data.model.AudioCodecPref
 import com.example.data.model.AudioContainer
 import com.example.data.model.DownloadMode
@@ -121,12 +124,21 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    private fun lMsg(@StringRes id: Int, vararg args: Any): String {
+        val loc = app.withAppLanguage(settings.value.appLanguage)
+        return if (args.isEmpty()) loc.getString(id) else loc.getString(id, *args)
+    }
+
+    fun emitMessage(message: String) {
+        _snackbarEvents.tryEmit(message)
+    }
+
     fun handleIncomingSharedText(sharedText: String) {
         val extracted = extractUrls(sharedText)
         if (extracted.isNotEmpty()) {
             val joined = extracted.joinToString("\n")
             onUrlInputChange(joined)
-            _snackbarEvents.tryEmit("Link imported from share sheet")
+            _snackbarEvents.tryEmit(lMsg(R.string.msg_link_imported))
         } else if (sharedText.isNotBlank()) {
             onUrlInputChange(sharedText)
         }
@@ -168,7 +180,7 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
         val urls = extractUrls(_captureConfig.value.urlInput)
         val target = urls.firstOrNull()
         if (target == null) {
-            _snackbarEvents.tryEmit("Paste a valid http/https media link first")
+            _snackbarEvents.tryEmit(lMsg(R.string.msg_paste_valid))
             return
         }
         viewModelScope.launch {
@@ -215,9 +227,9 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
             val res = queueManager.enqueueSingle(spec)
             _analysisState.value = AnalysisUiState.Idle
             if (res.addedCount > 0) {
-                _snackbarEvents.tryEmit("Added \"${media.title.take(32)}\" to queue (${res.currentQueueCount}/100)")
+                _snackbarEvents.tryEmit(lMsg(R.string.msg_added_queue, media.title.take(32), res.currentQueueCount))
             } else {
-                _snackbarEvents.tryEmit("Queue limit reached (${res.currentQueueCount}/100)")
+                _snackbarEvents.tryEmit(lMsg(R.string.msg_queue_full, res.currentQueueCount))
             }
         }
     }
@@ -226,7 +238,7 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
         val cfg = _captureConfig.value
         val urls = extractUrls(cfg.urlInput)
         if (urls.isEmpty()) {
-            _snackbarEvents.tryEmit("No valid http/https links found")
+            _snackbarEvents.tryEmit(lMsg(R.string.msg_no_links))
             return
         }
         val specs = urls.map { url ->
@@ -246,9 +258,9 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val result = queueManager.enqueueBatch(specs)
             val msg = buildString {
-                append("Queued ${result.addedCount} link(s) • ${result.currentQueueCount}/100 slots")
+                append(lMsg(R.string.msg_batch_queued, result.addedCount, result.currentQueueCount))
                 if (result.skippedDueToLimitCount > 0) {
-                    append(" • ${result.skippedDueToLimitCount} skipped (100-item limit)")
+                    append(lMsg(R.string.msg_batch_skipped, result.skippedDueToLimitCount))
                 }
             }
             if (result.addedCount > 0) {
@@ -295,6 +307,10 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
         settingsRepo.setLiveFromStart(enabled)
     }
 
+    fun setAppLanguage(language: AppLanguage) = viewModelScope.launch {
+        settingsRepo.setAppLanguage(language)
+    }
+
     fun setDarkMode(enabled: Boolean) = viewModelScope.launch {
         settingsRepo.setDarkMode(enabled)
     }
@@ -309,7 +325,7 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
             audioCodec = cfg.audioCodec,
             resolution = cfg.resolution
         )
-        _snackbarEvents.tryEmit("Saved codec & format presets as default")
+        _snackbarEvents.tryEmit(lMsg(R.string.msg_presets_saved))
     }
 
     fun extractUrls(rawText: String): List<String> {

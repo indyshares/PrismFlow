@@ -17,10 +17,13 @@ data class ExportedMediaResult(
 
 class MediaStoreExporter(private val context: Context) {
 
-    fun exportToDownloads(sourceFile: File): ExportedMediaResult {
-        val fileName = sourceFile.name
+    fun exportToDownloads(sourceFile: File, preferredTitle: String? = null): ExportedMediaResult {
+        val rawBase = preferredTitle?.takeIf { it.isNotBlank() } ?: sourceFile.nameWithoutExtension
+        val safeBase = com.example.data.model.sanitizeMediaFileName(rawBase)
+        val ext = sourceFile.extension.lowercase()
+        val fileName = if (ext.isNotEmpty()) "$safeBase.$ext" else safeBase
         val sizeBytes = sourceFile.length()
-        val mimeType = resolveMimeType(sourceFile.extension)
+        val mimeType = resolveMimeType(ext)
 
         // Also keep a private accessible copy in app's external Downloads folder for reliable FileProvider playback
         val appDownloadDir = File(
@@ -74,7 +77,7 @@ class MediaStoreExporter(private val context: Context) {
         val ext = originalName.substringAfterLast(".", "")
         var index = 1
         while (candidate.exists() && index < 999) {
-            val name = if (ext.isNotEmpty()) "${base}_($index).$ext" else "${base}_($index)"
+            val name = if (ext.isNotEmpty()) "$base ($index).$ext" else "$base ($index)"
             candidate = File(dir, name)
             index++
         }

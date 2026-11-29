@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,9 +44,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.data.db.DownloadEntity
 import com.example.data.model.DownloadStatus
 import com.example.data.model.MemoryTelemetry
@@ -55,11 +58,8 @@ import com.example.ui.components.LiquidGradientButton
 import com.example.ui.components.LiquidProgressTrack
 import com.example.ui.components.MemoryTelemetryCard
 import com.example.ui.components.PlatformBadge
-import com.example.ui.theme.AmberWarn
-import com.example.ui.theme.CoralError
+import com.example.ui.lStr
 import com.example.ui.theme.LocalLiquidExtras
-import com.example.ui.theme.MintActive
-import com.example.ui.theme.SignalCyan
 
 @Composable
 fun QueueScreen(
@@ -107,7 +107,11 @@ fun QueueScreen(
                         OutlinedButton(
                             onClick = onPauseAll,
                             shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, extras.specularTop),
+                            border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = extras.glassContainer,
+                                contentColor = MaterialTheme.colorScheme.onSurface
+                            ),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -115,12 +119,16 @@ fun QueueScreen(
                         ) {
                             Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Pause All", maxLines = 1)
+                            Text(lStr(R.string.action_pause_all), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
 
                         FilledTonalButton(
                             onClick = onResumeAll,
                             shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            ),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -128,14 +136,14 @@ fun QueueScreen(
                         ) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Resume All", maxLines = 1)
+                            Text(lStr(R.string.action_resume_all), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
 
                         if (queueItems.any { it.status == DownloadStatus.FAILED || it.status == DownloadStatus.CANCELLED }) {
                             Surface(
                                 shape = CircleShape,
                                 color = extras.glassContainer,
-                                border = BorderStroke(1.dp, extras.specularBottom)
+                                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline)
                             ) {
                                 IconButton(
                                     onClick = onClearFailed,
@@ -145,7 +153,8 @@ fun QueueScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.CleaningServices,
-                                        contentDescription = "Clear failed downloads"
+                                        contentDescription = "Clear failed downloads",
+                                        tint = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
                             }
@@ -181,13 +190,14 @@ private fun QueueItemCard(
     onCancel: () -> Unit,
     onMoveToFront: () -> Unit
 ) {
+    val extras = LocalLiquidExtras.current
     val statusColor by animateColorAsState(
         targetValue = when (item.status) {
-            DownloadStatus.DOWNLOADING, DownloadStatus.REMUXING -> MintActive
-            DownloadStatus.ANALYZING, DownloadStatus.QUEUED -> SignalCyan
-            DownloadStatus.PAUSED -> AmberWarn
-            DownloadStatus.FAILED, DownloadStatus.CANCELLED -> CoralError
-            DownloadStatus.COMPLETED -> MintActive
+            DownloadStatus.DOWNLOADING, DownloadStatus.REMUXING -> extras.accentSecondary
+            DownloadStatus.ANALYZING, DownloadStatus.QUEUED -> extras.accentPrimary
+            DownloadStatus.PAUSED -> extras.statusWarn
+            DownloadStatus.FAILED, DownloadStatus.CANCELLED -> extras.statusError
+            DownloadStatus.COMPLETED -> extras.accentSecondary
         },
         label = "queue_status_color"
     )
@@ -206,7 +216,7 @@ private fun QueueItemCard(
                 modifier = Modifier
                     .size(76.dp, 56.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 contentAlignment = Alignment.Center
             ) {
                 if (!item.thumbnailUrl.isNullOrBlank()) {
@@ -221,30 +231,47 @@ private fun QueueItemCard(
                 }
             }
 
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    PlatformBadge(platform = item.platform)
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.45f)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
                     ) {
+                        PlatformBadge(platform = item.platform)
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+                        ) {
+                            Text(
+                                text = item.displayCodecLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (item.status == DownloadStatus.DOWNLOADING || item.status == DownloadStatus.REMUXING) {
                         Text(
-                            text = item.displayCodecLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = "${item.progressPercent.toInt()}%",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = statusColor
                         )
                     }
                 }
 
                 Text(
                     text = item.title,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -254,8 +281,8 @@ private fun QueueItemCard(
         if (item.status == DownloadStatus.DOWNLOADING || item.status == DownloadStatus.REMUXING) {
             LiquidProgressTrack(
                 progress = item.progressPercent / 100f,
-                colorStart = SignalCyan,
-                colorEnd = MintActive,
+                colorStart = extras.accentPrimary,
+                colorEnd = extras.accentSecondary,
                 height = 7.dp
             )
         } else if (item.status == DownloadStatus.ANALYZING) {
@@ -265,78 +292,95 @@ private fun QueueItemCard(
                     .height(7.dp)
                     .clip(RoundedCornerShape(999.dp)),
                 color = statusColor,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                trackColor = extras.trackBackground
             )
+        }
+
+        // Full Status Text cleanly placed BELOW progress bar so nothing truncates next to buttons
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("queue_item_status_block"),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = buildString {
+                    append(item.statusLine)
+                    if (item.etaSeconds > 0 && item.status == DownloadStatus.DOWNLOADING) {
+                        append(" • ETA ${formatDuration(item.etaSeconds)}")
+                    }
+                },
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = statusColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!item.errorMessage.isNullOrBlank()) {
+                Text(
+                    text = item.errorMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = extras.statusError,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = buildString {
-                        append(item.statusLine)
-                        if (item.etaSeconds > 0 && item.status == DownloadStatus.DOWNLOADING) {
-                            append(" • ETA ${formatDuration(item.etaSeconds)}")
-                        }
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = statusColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (!item.errorMessage.isNullOrBlank()) {
-                    Text(
-                        text = item.errorMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = CoralError,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+            if (item.status == DownloadStatus.QUEUED) {
+                IconButton(onClick = onMoveToFront, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowUpward,
+                        contentDescription = "Prioritize to top of queue",
+                        tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (item.status == DownloadStatus.QUEUED) {
-                    IconButton(onClick = onMoveToFront, modifier = Modifier.size(48.dp)) {
+            when (item.status) {
+                DownloadStatus.QUEUED,
+                DownloadStatus.ANALYZING,
+                DownloadStatus.DOWNLOADING,
+                DownloadStatus.REMUXING -> {
+                    IconButton(onClick = onPause, modifier = Modifier.size(48.dp)) {
                         Icon(
-                            imageVector = Icons.Rounded.ArrowUpward,
-                            contentDescription = "Prioritize to top of queue"
+                            imageVector = Icons.Rounded.Pause,
+                            contentDescription = "Pause download",
+                            tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
-
-                when (item.status) {
-                    DownloadStatus.QUEUED,
-                    DownloadStatus.ANALYZING,
-                    DownloadStatus.DOWNLOADING,
-                    DownloadStatus.REMUXING -> {
-                        IconButton(onClick = onPause, modifier = Modifier.size(48.dp)) {
-                            Icon(imageVector = Icons.Rounded.Pause, contentDescription = "Pause download")
-                        }
+                DownloadStatus.PAUSED -> {
+                    IconButton(onClick = onResume, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "Resume download",
+                            tint = extras.accentSecondary
+                        )
                     }
-                    DownloadStatus.PAUSED -> {
-                        IconButton(onClick = onResume, modifier = Modifier.size(48.dp)) {
-                            Icon(imageVector = Icons.Rounded.PlayArrow, contentDescription = "Resume download")
-                        }
-                    }
-                    DownloadStatus.FAILED, DownloadStatus.CANCELLED -> {
-                        IconButton(onClick = onResume, modifier = Modifier.size(48.dp)) {
-                            Icon(imageVector = Icons.Rounded.Refresh, contentDescription = "Retry download")
-                        }
-                    }
-                    DownloadStatus.COMPLETED -> Unit
                 }
-
-                IconButton(onClick = onCancel, modifier = Modifier.size(48.dp)) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Remove from queue",
-                        tint = CoralError
-                    )
+                DownloadStatus.FAILED, DownloadStatus.CANCELLED -> {
+                    IconButton(onClick = onResume, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Retry download",
+                            tint = extras.accentPrimary
+                        )
+                    }
                 }
+                DownloadStatus.COMPLETED -> Unit
+            }
+
+            IconButton(onClick = onCancel, modifier = Modifier.size(48.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Remove from queue",
+                    tint = extras.statusError
+                )
             }
         }
     }
@@ -344,9 +388,10 @@ private fun QueueItemCard(
 
 @Composable
 private fun EmptyQueueCard(onGoToCapture: () -> Unit) {
+    val extras = LocalLiquidExtras.current
     LiquidGlassCard(
         cornerRadius = 26.dp,
-        highlightAccent = SignalCyan,
+        highlightAccent = extras.accentPrimary,
         contentPadding = PaddingValues(26.dp)
     ) {
         Column(
@@ -358,27 +403,28 @@ private fun EmptyQueueCard(onGoToCapture: () -> Unit) {
                 modifier = Modifier
                     .size(64.dp)
                     .clip(CircleShape)
-                    .background(SignalCyan.copy(alpha = 0.16f)),
+                    .background(extras.accentPrimary.copy(alpha = if (extras.isDark) 0.18f else 0.12f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.DownloadForOffline,
                     contentDescription = null,
-                    tint = SignalCyan,
+                    tint = extras.accentPrimary,
                     modifier = Modifier.size(34.dp)
                 )
             }
             Text(
-                text = "Queue is Clear",
-                style = MaterialTheme.typography.titleLarge
+                text = lStr(R.string.empty_queue_title),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = "Queue up to 100 links from YouTube, Shorts, Live, TikTok, Facebook Reels, or Instagram Reels. RAM Guard adapts active threads smoothly so your device stays fast.",
+                text = lStr(R.string.empty_queue_desc),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             LiquidGradientButton(
-                text = "Grab Media Links",
+                text = lStr(R.string.empty_queue_cta),
                 onClick = onGoToCapture,
                 modifier = Modifier
                     .fillMaxWidth()

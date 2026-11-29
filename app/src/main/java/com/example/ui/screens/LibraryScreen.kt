@@ -27,8 +27,10 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.VideoFile
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,19 +49,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.data.db.DownloadEntity
 import com.example.data.model.DownloadMode
 import com.example.data.model.formatBytes
 import com.example.data.model.formatDuration
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.PlatformBadge
-import com.example.ui.theme.CoralError
+import com.example.ui.lStr
 import com.example.ui.theme.LocalLiquidExtras
-import com.example.ui.theme.MintActive
-import com.example.ui.theme.SignalCyan
 
 @Composable
 fun LibraryScreen(
@@ -108,11 +110,21 @@ fun LibraryScreen(
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = extras.glassContainer,
                         unfocusedContainerColor = extras.glassContainer,
-                        focusedBorderColor = SignalCyan,
-                        unfocusedBorderColor = extras.specularBottom
+                        focusedBorderColor = extras.accentPrimary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant
                     ),
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    placeholder = { Text("Search downloaded video or audio…") },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = extras.accentPrimary
+                        )
+                    },
+                    placeholder = { Text(lStr(R.string.library_search_hint)) },
                     singleLine = true
                 )
             }
@@ -124,24 +136,31 @@ fun LibraryScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = filterTab == 0,
-                            onClick = { filterTab = 0 },
-                            shape = RoundedCornerShape(999.dp),
-                            label = { Text("All (${completedItems.size})") }
-                        )
-                        FilterChip(
-                            selected = filterTab == 1,
-                            onClick = { filterTab = 1 },
-                            shape = RoundedCornerShape(999.dp),
-                            label = { Text("Video") }
-                        )
-                        FilterChip(
-                            selected = filterTab == 2,
-                            onClick = { filterTab = 2 },
-                            shape = RoundedCornerShape(999.dp),
-                            label = { Text("Audio") }
-                        )
+                        listOf(
+                            0 to lStr(R.string.filter_all_count, completedItems.size),
+                            1 to lStr(R.string.filter_video),
+                            2 to lStr(R.string.filter_audio)
+                        ).forEach { (tabIdx, title) ->
+                            val selected = filterTab == tabIdx
+                            FilterChip(
+                                selected = selected,
+                                onClick = { filterTab = tabIdx },
+                                shape = RoundedCornerShape(999.dp),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    containerColor = extras.glassContainer,
+                                    labelColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selected,
+                                    borderColor = MaterialTheme.colorScheme.outline,
+                                    selectedBorderColor = extras.accentPrimary
+                                ),
+                                label = { Text(title) }
+                            )
+                        }
                     }
 
                     if (completedItems.isNotEmpty()) {
@@ -149,7 +168,11 @@ fun LibraryScreen(
                             onClick = onClearAll,
                             modifier = Modifier.testTag("clear_library_button")
                         ) {
-                            Text("Clear")
+                            Text(
+                                text = lStr(R.string.action_clear_done),
+                                color = extras.statusError,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }
@@ -159,7 +182,7 @@ fun LibraryScreen(
                 item {
                     LiquidGlassCard(
                         cornerRadius = 26.dp,
-                        highlightAccent = MintActive,
+                        highlightAccent = extras.accentSecondary,
                         contentPadding = PaddingValues(26.dp)
                     ) {
                         Column(
@@ -171,19 +194,23 @@ fun LibraryScreen(
                                 modifier = Modifier
                                     .size(64.dp)
                                     .clip(CircleShape)
-                                    .background(MintActive.copy(alpha = 0.16f)),
+                                    .background(extras.accentSecondary.copy(alpha = if (extras.isDark) 0.18f else 0.12f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.FolderOpen,
                                     contentDescription = null,
-                                    tint = MintActive,
+                                    tint = extras.accentSecondary,
                                     modifier = Modifier.size(34.dp)
                                 )
                             }
-                            Text("No Saved Media Yet", style = MaterialTheme.typography.titleLarge)
                             Text(
-                                text = "Completed downloads are saved to Downloads/PrismFlow and indexed here for instant playback with Jetpack Media3.",
+                                text = lStr(R.string.empty_library_title),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = lStr(R.string.empty_library_desc),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -211,8 +238,9 @@ private fun LibraryItemCard(
     onShare: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val extras = LocalLiquidExtras.current
     val isAudio = item.mode == DownloadMode.AUDIO_ONLY
-    val accent = if (isAudio) MintActive else SignalCyan
+    val accent = if (isAudio) extras.accentSecondary else extras.accentPrimary
 
     LiquidGlassCard(
         cornerRadius = 22.dp,
@@ -228,7 +256,7 @@ private fun LibraryItemCard(
                 modifier = Modifier
                     .size(78.dp, 58.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 contentAlignment = Alignment.Center
             ) {
                 if (!item.thumbnailUrl.isNullOrBlank()) {
@@ -247,7 +275,7 @@ private fun LibraryItemCard(
                 }
             }
 
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -255,12 +283,12 @@ private fun LibraryItemCard(
                     PlatformBadge(platform = item.platform)
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = accent.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))
+                        color = accent.copy(alpha = if (extras.isDark) 0.18f else 0.12f),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f))
                     ) {
                         Text(
                             text = item.displayCodecLabel,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = accent,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                             maxLines = 1,
@@ -271,7 +299,8 @@ private fun LibraryItemCard(
 
                 Text(
                     text = item.title,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -298,6 +327,10 @@ private fun LibraryItemCard(
             FilledTonalButton(
                 onClick = onPlay,
                 shape = RoundedCornerShape(999.dp),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = accent.copy(alpha = if (extras.isDark) 0.22f else 0.14f),
+                    contentColor = accent
+                ),
                 modifier = Modifier.height(48.dp)
             ) {
                 Icon(
@@ -307,21 +340,22 @@ private fun LibraryItemCard(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(Modifier.width(6.dp))
-                Text("Play Now")
+                Text(lStr(R.string.btn_play_now), fontWeight = FontWeight.Bold)
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onShare, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Share,
-                        contentDescription = "Share or open with external app"
+                        contentDescription = lStr(R.string.player_share),
+                        tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
                 IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
                         contentDescription = "Delete downloaded item",
-                        tint = CoralError
+                        tint = extras.statusError
                     )
                 }
             }

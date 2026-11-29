@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -80,7 +82,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -104,14 +105,12 @@ import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.LiquidGradientButton
 import com.example.ui.components.MemoryTelemetryCard
 import com.example.ui.components.PlatformBadge
+import com.example.ui.lStr
 import com.example.ui.theme.LocalLiquidExtras
-import com.example.ui.theme.MintActive
-import com.example.ui.theme.PrismViolet
-import com.example.ui.theme.SignalCyan
 
 private enum class QuickPreset(
-    val label: String,
-    val subtitle: String,
+    @StringRes val labelRes: Int,
+    @StringRes val subtitleRes: Int,
     val icon: ImageVector,
     val mode: DownloadMode,
     val resolution: ResolutionPref,
@@ -121,8 +120,8 @@ private enum class QuickPreset(
     val audioContainer: AudioContainer
 ) {
     BEST_MP4(
-        label = "Best 4K",
-        subtitle = "Auto MP4",
+        labelRes = R.string.preset_best_4k,
+        subtitleRes = R.string.preset_best_4k_sub,
         icon = Icons.Rounded.HighQuality,
         mode = DownloadMode.VIDEO_AUDIO,
         resolution = ResolutionPref.BEST,
@@ -132,8 +131,8 @@ private enum class QuickPreset(
         audioContainer = AudioContainer.M4A
     ),
     UNIVERSAL_1080(
-        label = "1080p HD",
-        subtitle = "H.264 MP4",
+        labelRes = R.string.preset_1080p,
+        subtitleRes = R.string.preset_1080p_sub,
         icon = Icons.Rounded.VideoLibrary,
         mode = DownloadMode.VIDEO_AUDIO,
         resolution = ResolutionPref.P1080,
@@ -143,8 +142,8 @@ private enum class QuickPreset(
         audioContainer = AudioContainer.M4A
     ),
     AUDIO_MP3(
-        label = "MP3 Audio",
-        subtitle = "320k MP3",
+        labelRes = R.string.preset_mp3,
+        subtitleRes = R.string.preset_mp3_sub,
         icon = Icons.Rounded.MusicNote,
         mode = DownloadMode.AUDIO_ONLY,
         resolution = ResolutionPref.BEST,
@@ -154,8 +153,8 @@ private enum class QuickPreset(
         audioContainer = AudioContainer.MP3
     ),
     LOSSLESS_FLAC(
-        label = "Hi-Fi FLAC",
-        subtitle = "Lossless",
+        labelRes = R.string.preset_flac,
+        subtitleRes = R.string.preset_flac_sub,
         icon = Icons.Rounded.AudioFile,
         mode = DownloadMode.AUDIO_ONLY,
         resolution = ResolutionPref.BEST,
@@ -212,20 +211,21 @@ fun CaptureScreen(
             item {
                 LiquidGlassCard(
                     cornerRadius = 26.dp,
-                    highlightAccent = SignalCyan
+                    highlightAccent = extras.accentPrimary
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Quick Grab",
-                                style = MaterialTheme.typography.titleLarge
+                                text = lStr(R.string.quick_grab_title),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Paste single or batch URLs (up to 100)",
+                                text = lStr(R.string.quick_grab_subtitle),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -233,13 +233,13 @@ fun CaptureScreen(
                         if (detectedLinkCount > 0) {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = MintActive.copy(alpha = 0.18f),
-                                border = BorderStroke(1.dp, MintActive.copy(alpha = 0.45f))
+                                color = extras.accentSecondary.copy(alpha = if (extras.isDark) 0.20f else 0.14f),
+                                border = BorderStroke(1.dp, extras.accentSecondary.copy(alpha = 0.50f))
                             ) {
                                 Text(
-                                    text = "$detectedLinkCount link(s)",
+                                    text = lStr(R.string.links_detected, detectedLinkCount),
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = MintActive,
+                                    color = extras.accentSecondary,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
@@ -256,14 +256,18 @@ fun CaptureScreen(
                             .testTag("url_input_field"),
                         shape = RoundedCornerShape(18.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.48f),
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.34f),
-                            focusedBorderColor = SignalCyan,
-                            unfocusedBorderColor = extras.specularBottom
+                            focusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (extras.isDark) 0.72f else 0.90f),
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (extras.isDark) 0.56f else 0.80f),
+                            focusedBorderColor = extras.accentPrimary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant
                         ),
                         placeholder = {
                             Text(
-                                text = stringResource(R.string.url_input_hint),
+                                text = lStr(R.string.url_input_hint),
                                 style = MaterialTheme.typography.bodyMedium
                             )
                         },
@@ -275,7 +279,11 @@ fun CaptureScreen(
                                     onClick = { onUrlChange("") },
                                     modifier = Modifier.testTag("clear_url_button")
                                 ) {
-                                    Icon(Icons.Rounded.Clear, contentDescription = "Clear links")
+                                    Icon(
+                                        Icons.Rounded.Clear,
+                                        contentDescription = "Clear links",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
                         }
@@ -294,22 +302,39 @@ fun CaptureScreen(
                                 }
                             },
                             shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, extras.specularTop),
+                            border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (extras.isDark) 0.35f else 0.65f),
+                                contentColor = MaterialTheme.colorScheme.onSurface
+                            ),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
                                 .testTag("paste_url_button")
                         ) {
-                            Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(
+                                Icons.Rounded.ContentPaste,
+                                contentDescription = null,
+                                tint = extras.accentPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
                             Spacer(Modifier.width(6.dp))
-                            Text("Paste Link")
+                            Text(lStr(R.string.action_paste), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
 
                         OutlinedButton(
                             onClick = onAnalyzeClick,
                             enabled = detectedLinkCount >= 1 && analysisState !is AnalysisUiState.Loading,
                             shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, extras.specularTop),
+                            border = BorderStroke(
+                                1.2.dp,
+                                if (detectedLinkCount >= 1) extras.accentPrimary.copy(alpha = 0.7f)
+                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (extras.isDark) 0.35f else 0.65f),
+                                contentColor = MaterialTheme.colorScheme.onSurface
+                            ),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -318,22 +343,28 @@ fun CaptureScreen(
                             if (analysisState is AnalysisUiState.Loading) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp
+                                    strokeWidth = 2.dp,
+                                    color = extras.accentPrimary
                                 )
                             } else {
-                                Icon(Icons.Rounded.Radar, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(
+                                    Icons.Rounded.Radar,
+                                    contentDescription = null,
+                                    tint = if (detectedLinkCount >= 1) extras.accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                             Spacer(Modifier.width(6.dp))
-                            Text("Inspect")
+                            Text(lStr(R.string.action_analyze), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
 
                     // One-Tap Smart Presets for instant convenience
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "One-Tap Presets",
+                            text = lStr(R.string.one_tap_presets),
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Row(
                             modifier = Modifier
@@ -368,7 +399,11 @@ fun CaptureScreen(
                     }
 
                     LiquidGradientButton(
-                        text = if (detectedLinkCount > 1) "Queue $detectedLinkCount Links" else "Download & Convert",
+                        text = if (detectedLinkCount > 1) {
+                            lStr(R.string.action_queue_batch, detectedLinkCount)
+                        } else {
+                            lStr(R.string.action_add_queue)
+                        },
                         icon = Icons.Rounded.AddToQueue,
                         enabled = detectedLinkCount >= 1,
                         onClick = onAddToQueueClick,
@@ -397,7 +432,7 @@ fun CaptureScreen(
             item {
                 LiquidGlassCard(
                     cornerRadius = 24.dp,
-                    highlightAccent = PrismViolet
+                    highlightAccent = extras.accentTertiary
                 ) {
                     Row(
                         modifier = Modifier
@@ -416,34 +451,39 @@ fun CaptureScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .size(38.dp)
                                     .clip(CircleShape)
-                                    .background(PrismViolet.copy(alpha = 0.2f)),
+                                    .background(extras.accentTertiary.copy(alpha = if (extras.isDark) 0.22f else 0.14f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Tune,
                                     contentDescription = null,
-                                    tint = SignalCyan,
-                                    modifier = Modifier.size(18.dp)
+                                    tint = extras.accentTertiary,
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                             Column {
-                                Text("Custom Codec & Live Studio", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = lStr(R.string.codec_studio_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
                                 Text(
                                     text = "${config.mode.label} • ${
                                         if (config.mode == DownloadMode.AUDIO_ONLY) config.audioContainer.label
                                         else "${config.resolution.label.substringBefore(" ")} • ${config.videoCodec.label}"
                                     }",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = SignalCyan
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = extras.accentPrimary
                                 )
                             }
                         }
 
                         Icon(
                             imageVector = if (showAdvancedStudio) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            contentDescription = if (showAdvancedStudio) "Collapse codec studio" else "Expand codec studio"
+                            contentDescription = if (showAdvancedStudio) "Collapse codec studio" else "Expand codec studio",
+                            tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
 
@@ -484,7 +524,8 @@ fun CaptureScreen(
         ModalBottomSheet(
             onDismissRequest = onDismissAnalysis,
             sheetState = sheetState,
-            containerColor = extras.glassDock
+            containerColor = extras.glassDock,
+            contentColor = MaterialTheme.colorScheme.onSurface
         ) {
             StreamAnalyzerSheetContent(
                 media = analysisState.media,
@@ -502,14 +543,15 @@ private fun HeroPrismBanner(engineInitState: EngineInitState) {
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(26.dp),
         border = BorderStroke(
-            1.dp,
-            Brush.linearGradient(listOf(extras.specularTop, extras.specularBottom))
-        )
+            1.2.dp,
+            Brush.linearGradient(listOf(extras.specularTop, extras.accentPrimary.copy(alpha = 0.55f)))
+        ),
+        shadowElevation = 6.dp
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(126.dp)
+                .height(128.dp)
         ) {
             Image(
                 painter = painterResource(id = R.drawable.img_studio_hero_1795882962484),
@@ -523,9 +565,9 @@ private fun HeroPrismBanner(engineInitState: EngineInitState) {
                     .background(
                         Brush.horizontalGradient(
                             colors = listOf(
-                                Color(0xEA070B14),
-                                Color(0xBA070B14),
-                                Color(0x4D070B14)
+                                Color(0xF2060A14),
+                                Color(0xD4060A14),
+                                Color(0x88060A14)
                             )
                         )
                     )
@@ -542,20 +584,26 @@ private fun HeroPrismBanner(engineInitState: EngineInitState) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = stringResource(R.string.hero_title),
+                        text = lStr(R.string.hero_title),
                         style = MaterialTheme.typography.headlineSmall,
-                        color = Color.White
+                        color = Color.White,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    // Status pill sits on a dark obsidian badge so neon status colors maintain >9:1 contrast
                     val (statusText, statusColor) = when (engineInitState) {
-                        is EngineInitState.Ready -> "Engine Ready" to MintActive
-                        is EngineInitState.Initializing -> "Booting…" to SignalCyan
-                        is EngineInitState.Uninitialized -> "Standby" to SignalCyan
-                        is EngineInitState.Error -> "Init Error" to MaterialTheme.colorScheme.error
+                        is EngineInitState.Ready -> lStr(R.string.engine_ready) to Color(0xFF2EE8A5)
+                        is EngineInitState.Initializing -> lStr(R.string.engine_booting) to Color(0xFF2BE7FF)
+                        is EngineInitState.Uninitialized -> lStr(R.string.engine_standby) to Color(0xFF2BE7FF)
+                        is EngineInitState.Error -> lStr(R.string.engine_error) to Color(0xFFFF6E82)
                     }
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = statusColor.copy(alpha = 0.22f),
-                        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.55f))
+                        color = Color(0xDE08101E),
+                        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.70f))
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -570,7 +618,7 @@ private fun HeroPrismBanner(engineInitState: EngineInitState) {
                             )
                             Text(
                                 text = statusText,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = statusColor
                             )
                         }
@@ -578,9 +626,9 @@ private fun HeroPrismBanner(engineInitState: EngineInitState) {
                 }
 
                 Text(
-                    text = stringResource(R.string.hero_subtitle),
+                    text = lStr(R.string.hero_subtitle),
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFD9E3F5),
+                    color = Color(0xFFE9F0FC),
                     maxLines = 2
                 )
             }
@@ -602,13 +650,13 @@ private fun PresetGlassPill(
             .testTag("preset_${preset.name.lowercase()}"),
         shape = RoundedCornerShape(18.dp),
         color = if (selected) {
-            SignalCyan.copy(alpha = 0.20f)
+            MaterialTheme.colorScheme.primaryContainer
         } else {
-            MaterialTheme.colorScheme.surface.copy(alpha = 0.38f)
+            MaterialTheme.colorScheme.surface.copy(alpha = if (extras.isDark) 0.65f else 0.85f)
         },
         border = BorderStroke(
-            1.dp,
-            if (selected) SignalCyan else extras.specularBottom
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) extras.accentPrimary else MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
         )
     ) {
         Row(
@@ -619,19 +667,19 @@ private fun PresetGlassPill(
             Icon(
                 imageVector = preset.icon,
                 contentDescription = null,
-                tint = if (selected) SignalCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp)
             )
             Column {
                 Text(
-                    text = preset.label,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                    text = lStr(preset.labelRes),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = preset.subtitle,
+                    text = lStr(preset.subtitleRes),
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (selected) SignalCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (selected) extras.accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -640,6 +688,7 @@ private fun PresetGlassPill(
 
 @Composable
 private fun SupportedSourcesRow() {
+    val extras = LocalLiquidExtras.current
     val sources = listOf(
         "YouTube", "Shorts", "YT Live", "TikTok", "FB Reels", "IG Reels", "X", "Twitch", "1000+ Sites"
     )
@@ -652,13 +701,13 @@ private fun SupportedSourcesRow() {
         sources.forEach { src ->
             Surface(
                 shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.42f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (extras.isDark) 0.75f else 0.85f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
             ) {
                 Text(
                     text = src,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
@@ -679,6 +728,16 @@ private fun CodecStudioContent(
     onAria2cToggle: (Boolean) -> Unit,
     onSavePresetsClick: () -> Unit
 ) {
+    val extras = LocalLiquidExtras.current
+    val segColors = SegmentedButtonDefaults.colors(
+        activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+        activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        activeBorderColor = extras.accentPrimary,
+        inactiveContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (extras.isDark) 0.5f else 0.75f),
+        inactiveContentColor = MaterialTheme.colorScheme.onSurface,
+        inactiveBorderColor = MaterialTheme.colorScheme.outline
+    )
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -691,13 +750,14 @@ private fun CodecStudioContent(
                     selected = config.mode == mode,
                     onClick = { onModeChange(mode) },
                     shape = SegmentedButtonDefaults.itemShape(index, DownloadMode.entries.size),
+                    colors = segColors,
                     modifier = Modifier.testTag("mode_${mode.name.lowercase()}")
                 ) {
                     Text(
                         text = when (mode) {
-                            DownloadMode.VIDEO_AUDIO -> "Video+Audio"
-                            DownloadMode.AUDIO_ONLY -> "Audio"
-                            DownloadMode.VIDEO_ONLY -> "Video Only"
+                            DownloadMode.VIDEO_AUDIO -> lStr(R.string.mode_video_audio)
+                            DownloadMode.AUDIO_ONLY -> lStr(R.string.mode_audio)
+                            DownloadMode.VIDEO_ONLY -> lStr(R.string.mode_video_only)
                         },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -708,64 +768,56 @@ private fun CodecStudioContent(
         }
 
         if (config.mode != DownloadMode.AUDIO_ONLY) {
-            ChipSection(label = "Resolution") {
+            ChipSection(label = lStr(R.string.label_resolution)) {
                 ResolutionPref.entries.forEach { res ->
-                    FilterChip(
+                    StyledChoiceChip(
                         selected = config.resolution == res,
                         onClick = { onResolutionChange(res) },
-                        label = { Text(res.label) },
-                        shape = RoundedCornerShape(999.dp),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
-                        )
+                        label = res.label
                     )
                 }
             }
 
-            ChipSection(label = "Video Codec (FFmpeg / yt-dlp)") {
+            ChipSection(label = lStr(R.string.label_video_codec)) {
                 VideoCodecPref.entries.forEach { codec ->
-                    FilterChip(
+                    StyledChoiceChip(
                         selected = config.videoCodec == codec,
                         onClick = { onVideoCodecChange(codec) },
-                        shape = RoundedCornerShape(999.dp),
-                        label = { Text(codec.label) }
+                        label = codec.label
                     )
                 }
             }
 
-            ChipSection(label = "Video Container") {
+            ChipSection(label = lStr(R.string.label_video_container)) {
                 VideoContainer.entries.forEach { container ->
-                    FilterChip(
+                    StyledChoiceChip(
                         selected = config.videoContainer == container,
                         onClick = { onVideoContainerChange(container) },
-                        shape = RoundedCornerShape(999.dp),
-                        label = { Text(container.label) }
+                        label = container.label
                     )
                 }
             }
         }
 
         if (config.mode != DownloadMode.VIDEO_ONLY) {
-            ChipSection(label = "Audio Codec") {
+            ChipSection(label = lStr(R.string.label_audio_codec)) {
                 AudioCodecPref.entries.forEach { codec ->
-                    FilterChip(
+                    StyledChoiceChip(
                         selected = config.audioCodec == codec,
                         onClick = { onAudioCodecChange(codec) },
-                        shape = RoundedCornerShape(999.dp),
-                        label = { Text(codec.label) }
+                        label = codec.label
                     )
                 }
             }
         }
 
         if (config.mode == DownloadMode.AUDIO_ONLY) {
-            ChipSection(label = "Audio Format (Auto Convert)") {
+            ChipSection(label = lStr(R.string.label_audio_format)) {
                 AudioContainer.entries.forEach { container ->
-                    FilterChip(
+                    StyledChoiceChip(
                         selected = config.audioContainer == container,
                         onClick = { onAudioContainerChange(container) },
-                        shape = RoundedCornerShape(999.dp),
-                        label = { Text(container.label) }
+                        label = container.label
                     )
                 }
             }
@@ -781,10 +833,18 @@ private fun CodecStudioContent(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                Icon(Icons.Rounded.LiveTv, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                Icon(Icons.Rounded.LiveTv, contentDescription = null, tint = extras.accentPrimary, modifier = Modifier.size(20.dp))
                 Column {
-                    Text("Live Stream Capture", style = MaterialTheme.typography.titleSmall)
-                    Text("HLS MPEG-TS & live-from-start", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        lStr(R.string.live_capture_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        lStr(R.string.live_capture_sub),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
             Switch(
@@ -804,10 +864,18 @@ private fun CodecStudioContent(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                Icon(Icons.Rounded.Bolt, contentDescription = null, tint = MintActive, modifier = Modifier.size(20.dp))
+                Icon(Icons.Rounded.Bolt, contentDescription = null, tint = extras.accentSecondary, modifier = Modifier.size(20.dp))
                 Column {
-                    Text("aria2c Accelerator", style = MaterialTheme.typography.titleSmall)
-                    Text("Multi-connection HTTP engine", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        lStr(R.string.aria2c_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        lStr(R.string.aria2c_sub),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
             Switch(
@@ -822,12 +890,39 @@ private fun CodecStudioContent(
                 onClick = onSavePresetsClick,
                 modifier = Modifier.testTag("save_presets_button")
             ) {
-                Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.Save, contentDescription = null, tint = extras.accentPrimary, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Save as Default")
+                Text(lStr(R.string.save_default), color = extras.accentPrimary, fontWeight = FontWeight.Bold)
             }
         }
     }
+}
+
+@Composable
+private fun StyledChoiceChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: String
+) {
+    val extras = LocalLiquidExtras.current
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (extras.isDark) 0.55f else 0.78f),
+            labelColor = MaterialTheme.colorScheme.onSurface
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.75f),
+            selectedBorderColor = extras.accentPrimary
+        ),
+        label = { Text(label, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) }
+    )
 }
 
 @Composable
@@ -835,8 +930,8 @@ private fun ChipSection(label: String, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onSurface
         )
         Row(
             modifier = Modifier
@@ -855,6 +950,7 @@ private fun StreamAnalyzerSheetContent(
     onEnqueueBest: () -> Unit,
     onEnqueueFormat: (FormatOption) -> Unit
 ) {
+    val extras = LocalLiquidExtras.current
     var filterTab by remember { mutableStateOf(0) }
     val filteredFormats = remember(media.formats, filterTab) {
         when (filterTab) {
@@ -884,17 +980,17 @@ private fun StreamAnalyzerSheetContent(
                     modifier = Modifier
                         .size(100.dp, 68.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                 )
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     PlatformBadge(platform = media.platform)
                     if (media.isLive) {
-                        Surface(shape = RoundedCornerShape(999.dp), color = Color(0xFFFF4D67)) {
+                        Surface(shape = RoundedCornerShape(999.dp), color = Color(0xFFD91E3A)) {
                             Text(
                                 text = "LIVE",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = Color.White,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
@@ -911,6 +1007,7 @@ private fun StreamAnalyzerSheetContent(
                 Text(
                     text = media.title,
                     style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -924,7 +1021,7 @@ private fun StreamAnalyzerSheetContent(
         }
 
         LiquidGradientButton(
-            text = "Queue with Selected Studio Presets",
+            text = lStr(R.string.sheet_queue_best),
             icon = Icons.Rounded.Download,
             onClick = onEnqueueBest,
             modifier = Modifier
@@ -933,23 +1030,20 @@ private fun StreamAnalyzerSheetContent(
         )
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
+            StyledChoiceChip(
                 selected = filterTab == 0,
                 onClick = { filterTab = 0 },
-                shape = RoundedCornerShape(999.dp),
-                label = { Text("All (${media.formats.size})") }
+                label = lStr(R.string.filter_all_count, media.formats.size)
             )
-            FilterChip(
+            StyledChoiceChip(
                 selected = filterTab == 1,
                 onClick = { filterTab = 1 },
-                shape = RoundedCornerShape(999.dp),
-                label = { Text("Video") }
+                label = lStr(R.string.filter_video)
             )
-            FilterChip(
+            StyledChoiceChip(
                 selected = filterTab == 2,
                 onClick = { filterTab = 2 },
-                shape = RoundedCornerShape(999.dp),
-                label = { Text("Audio") }
+                label = lStr(R.string.filter_audio)
             )
         }
 
@@ -981,13 +1075,14 @@ private fun StreamAnalyzerSheetContent(
                                     else -> Icons.Rounded.VideoLibrary
                                 },
                                 contentDescription = null,
-                                tint = if (fmt.isAudioOnly) MintActive else SignalCyan
+                                tint = if (fmt.isAudioOnly) extras.accentSecondary else extras.accentPrimary
                             )
                             Column {
                                 Text(
                                     text = "${fmt.resolutionLabel} • ${fmt.ext.uppercase()}" +
                                         if (fmt.fps > 0) " • ${fmt.fps}fps" else "",
-                                    style = MaterialTheme.typography.titleSmall
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
                                     text = buildString {
@@ -1004,9 +1099,11 @@ private fun StreamAnalyzerSheetContent(
                         OutlinedButton(
                             onClick = { onEnqueueFormat(fmt) },
                             shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.2.dp, extras.accentPrimary),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = extras.accentPrimary),
                             modifier = Modifier.height(48.dp)
                         ) {
-                            Text("Queue")
+                            Text(lStr(R.string.btn_queue), fontWeight = FontWeight.Bold)
                         }
                     }
                 }
