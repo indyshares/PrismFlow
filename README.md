@@ -8,10 +8,10 @@
 
 ## Installation
 
-Download the latest 64-bit APK (`prism-flow-1.0.apk`) from the [GitHub Releases](https://github.com/indyshares/PrismFlow/releases) page and install it on Android 7.0+ (`minSdk 24`, `arm64-v8a` / `x86_64`).
+Download the latest 64-bit APK (`prism-flow-1.1.apk`) from the [GitHub Releases](https://github.com/indyshares/PrismFlow/releases) page and install it on Android 7.0+ (`minSdk 24`, `arm64-v8a` / `x86_64`).
 
 > **Why is the APK ~140 MB?**  
-> `prism-flow-1.0.apk` bundles full native binaries for **FFmpeg**, **Python** (for `yt-dlp`), and **aria2c** across both 64-bit Android architectures (`arm64-v8a` ~53 MB + `x86_64` ~56 MB ≈ 109 MB native libraries), plus ~25 MB of Jetpack Compose / Media3 / Room bytecode and the embedded `yt-dlp` archive (~3 MB). On first launch, `MediaExtractorEngine` also checks and self-updates `yt-dlp` (`UpdateChannel._STABLE`) automatically when online.
+> `prism-flow-1.1.apk` bundles full native binaries for **FFmpeg**, **Python** (for `yt-dlp`), and **aria2c** across both 64-bit Android architectures (`arm64-v8a` ~53 MB + `x86_64` ~56 MB ≈ 109 MB native libraries), plus ~25 MB of Jetpack Compose / Media3 / Room bytecode and the embedded `yt-dlp` archive (~3 MB). On first launch, `MediaExtractorEngine` also checks and self-updates `yt-dlp` (`UpdateChannel._STABLE`) automatically when online.
 
 ---
 
