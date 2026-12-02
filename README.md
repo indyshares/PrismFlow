@@ -6,6 +6,18 @@
 
 ---
 
+### ☕ Support INDY SHARES
+
+If INDY SHARES has been useful to you, consider supporting its development with a cup of coffee. Every little contribution means a lot and helps keep new ideas, improvements, and future builds coming.
+
+โปรเจกต์นี้จะเติบโตต่อไปได้ด้วยกำลังใจจากทุกคน ❤️
+
+หาก INDY SHARES เป็นประโยชน์กับคุณ สามารถร่วมสนับสนุนและส่งกำลังใจเล็ก ๆ น้อย ๆ ผ่านการเลี้ยงกาแฟให้ผมได้ครับ ทุกการสนับสนุนมีความหมาย และเป็นอีกหนึ่งแรงผลักดันให้ผมได้พัฒนาโปรเจกต์นี้ต่อไป ☕✨
+
+[Buy me a coffee](https://indyshares.gumroad.com/coffee)
+
+---
+
 ## Installation
 
 Download the latest 64-bit APK (`prism-flow-1.2.apk`) from the [GitHub Releases](https://github.com/indyshares/PrismFlow/releases) page and install it on Android 7.0+ (`minSdk 24`, `arm64-v8a` / `x86_64`).
