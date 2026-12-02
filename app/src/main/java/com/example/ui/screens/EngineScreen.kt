@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -16,10 +18,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeveloperBoard
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -46,10 +52,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.AppLanguage
+import com.example.data.model.MemoryPressureLevel
 import com.example.data.model.MemoryTelemetry
+import com.example.data.model.RenderComputeMode
 import com.example.data.settings.EngineSettings
 import com.example.ui.components.LiquidGlassCard
-import com.example.ui.components.MemoryTelemetryCard
 import com.example.ui.lStr
 import com.example.ui.theme.LocalLiquidExtras
 import kotlin.math.roundToInt
@@ -59,11 +66,12 @@ import kotlin.math.roundToInt
 fun EngineScreen(
     settings: EngineSettings,
     memoryTelemetry: MemoryTelemetry,
-    activeQueueCount: Int,
-    runningCount: Int,
     onLanguageChange: (AppLanguage) -> Unit,
     onMaxConcurrentChange: (Int) -> Unit,
     onMemoryGuardToggle: (Boolean) -> Unit,
+    onCpuGuardToggle: (Boolean) -> Unit,
+    onGpuGuardToggle: (Boolean) -> Unit,
+    onRenderModeChange: (RenderComputeMode) -> Unit,
     onMaxQueueCapacityChange: (Int) -> Unit,
     onAria2cToggle: (Boolean) -> Unit,
     onLiveFromStartToggle: (Boolean) -> Unit,
@@ -80,6 +88,10 @@ fun EngineScreen(
         inactiveBorderColor = MaterialTheme.colorScheme.outline
     )
 
+    val deviceMaxWorkers = memoryTelemetry.deviceMaxWorkers.coerceAtLeast(2)
+    val clampedSliderConcurrency = settings.maxConcurrentDownloads.coerceIn(1, deviceMaxWorkers)
+    val totalRamGb = (memoryTelemetry.totalRamMb / 1024f).coerceAtLeast(0.5f)
+
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
@@ -88,15 +100,6 @@ fun EngineScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item {
-                MemoryTelemetryCard(
-                    telemetry = memoryTelemetry,
-                    activeQueueCount = activeQueueCount,
-                    maxQueueLimit = settings.maxQueueCapacity,
-                    runningCount = runningCount
-                )
-            }
-
             // Language Switcher Card (Thai / English / System)
             item {
                 LiquidGlassCard(
@@ -143,6 +146,7 @@ fun EngineScreen(
                 }
             }
 
+            // Dynamic Hardware-Scaled Queue Workers & Triple Guards (RAM / CPU / GPU)
             item {
                 LiquidGlassCard(
                     cornerRadius = 24.dp,
@@ -151,7 +155,13 @@ fun EngineScreen(
                     SectionHeader(
                         icon = Icons.Rounded.Memory,
                         accent = extras.accentPrimary,
-                        title = lStr(R.string.engine_queue_guard_title)
+                        title = lStr(R.string.engine_queue_guard_title),
+                        subtitle = lStr(
+                            R.string.engine_device_spec,
+                            memoryTelemetry.cpuCores,
+                            totalRamGb,
+                            deviceMaxWorkers
+                        )
                     )
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
@@ -162,6 +172,22 @@ fun EngineScreen(
                         checked = settings.memoryGuardEnabled,
                         onCheckedChange = onMemoryGuardToggle,
                         testTag = "memory_guard_switch"
+                    )
+
+                    SwitchRow(
+                        title = lStr(R.string.engine_cpu_guard_switch),
+                        subtitle = lStr(R.string.engine_cpu_guard_sub),
+                        checked = settings.cpuGuardEnabled,
+                        onCheckedChange = onCpuGuardToggle,
+                        testTag = "cpu_guard_switch"
+                    )
+
+                    SwitchRow(
+                        title = lStr(R.string.engine_gpu_guard_switch),
+                        subtitle = lStr(R.string.engine_gpu_guard_sub),
+                        checked = settings.gpuGuardEnabled,
+                        onCheckedChange = onGpuGuardToggle,
+                        testTag = "gpu_guard_switch"
                     )
 
                     Column {
@@ -176,16 +202,16 @@ fun EngineScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = lStr(R.string.engine_threads_count, settings.maxConcurrentDownloads),
+                                text = lStr(R.string.engine_threads_count, clampedSliderConcurrency, deviceMaxWorkers),
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                 color = extras.accentPrimary
                             )
                         }
                         Slider(
-                            value = settings.maxConcurrentDownloads.toFloat(),
-                            onValueChange = { onMaxConcurrentChange(it.roundToInt().coerceIn(1, 3)) },
-                            valueRange = 1f..3f,
-                            steps = 1,
+                            value = clampedSliderConcurrency.toFloat(),
+                            onValueChange = { onMaxConcurrentChange(it.roundToInt().coerceIn(1, deviceMaxWorkers)) },
+                            valueRange = 1f..deviceMaxWorkers.toFloat(),
+                            steps = (deviceMaxWorkers - 2).coerceAtLeast(0),
                             colors = SliderDefaults.colors(
                                 thumbColor = extras.accentPrimary,
                                 activeTrackColor = extras.accentPrimary,
@@ -228,6 +254,15 @@ fun EngineScreen(
                 }
             }
 
+            // Render Compute Allocation (Auto / CPU / GPU / Both) + Live Hardware Guard Telemetry
+            item {
+                RenderComputeCard(
+                    selectedMode = settings.renderComputeMode,
+                    telemetry = memoryTelemetry,
+                    onModeSelected = onRenderModeChange
+                )
+            }
+
             item {
                 LiquidGlassCard(
                     cornerRadius = 24.dp,
@@ -265,7 +300,9 @@ fun EngineScreen(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f).padding(end = 12.dp)
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp)
                         ) {
                             Box(
                                 modifier = Modifier
@@ -336,6 +373,185 @@ fun EngineScreen(
 }
 
 @Composable
+private fun RenderComputeCard(
+    selectedMode: RenderComputeMode,
+    telemetry: MemoryTelemetry,
+    onModeSelected: (RenderComputeMode) -> Unit
+) {
+    val extras = LocalLiquidExtras.current
+    LiquidGlassCard(
+        cornerRadius = 24.dp,
+        highlightAccent = extras.accentTertiary
+    ) {
+        SectionHeader(
+            icon = Icons.Rounded.DeveloperBoard,
+            accent = extras.accentTertiary,
+            title = lStr(R.string.engine_render_title),
+            subtitle = lStr(R.string.engine_render_sub)
+        )
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
+        // Live hardware chip info + Active resolved compute engine
+        val activeTargetLabel = when (telemetry.activeRenderTarget) {
+            RenderComputeMode.AUTO -> lStr(R.string.render_mode_auto)
+            RenderComputeMode.CPU -> lStr(R.string.render_mode_cpu)
+            RenderComputeMode.GPU -> lStr(R.string.render_mode_gpu)
+            RenderComputeMode.HYBRID -> lStr(R.string.render_mode_hybrid)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = buildString {
+                        append(telemetry.gpuVendor.displayName)
+                        if (telemetry.gpuClockMhz > 0) append(" • ${telemetry.gpuClockMhz} MHz")
+                    },
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${telemetry.gpuName} • ${telemetry.gpuProfileHint}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = extras.accentTertiary.copy(alpha = if (extras.isDark) 0.18f else 0.12f),
+                border = BorderStroke(1.dp, extras.accentTertiary.copy(alpha = 0.45f))
+            ) {
+                Text(
+                    text = lStr(R.string.render_active_chip, activeTargetLabel),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = extras.accentTertiary,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                )
+            }
+        }
+
+        // Clean 2x2 Grid selector for Auto / CPU / GPU / Both (never truncates labels)
+        val options = listOf(
+            Triple(RenderComputeMode.AUTO, R.string.render_mode_auto, Icons.Rounded.AutoAwesome),
+            Triple(RenderComputeMode.CPU, R.string.render_mode_cpu, Icons.Rounded.Speed),
+            Triple(RenderComputeMode.GPU, R.string.render_mode_gpu, Icons.Rounded.GraphicEq),
+            Triple(RenderComputeMode.HYBRID, R.string.render_mode_hybrid, Icons.Rounded.DeveloperBoard)
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.chunked(2).forEach { pair ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    pair.forEach { (mode, labelRes, icon) ->
+                        val isSelected = selectedMode == mode
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { onModeSelected(mode) }
+                                .testTag("render_mode_${mode.name.lowercase()}"),
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surface.copy(alpha = if (extras.isDark) 0.55f else 0.80f)
+                            },
+                            border = BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) extras.accentPrimary else MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = lStr(labelRes),
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Live CPU Guard & GPU Guard pressure chips
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            GuardMetricPill(
+                label = lStr(R.string.guard_cpu_chip, telemetry.cpuLoadPercent, telemetry.cpuPressure.label.substringBefore(" ")),
+                pressure = telemetry.cpuPressure,
+                modifier = Modifier.weight(1f)
+            )
+            GuardMetricPill(
+                label = lStr(R.string.guard_gpu_chip, telemetry.gpuLoadPercent, telemetry.gpuPressure.label.substringBefore(" ")),
+                pressure = telemetry.gpuPressure,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun GuardMetricPill(
+    label: String,
+    pressure: MemoryPressureLevel,
+    modifier: Modifier = Modifier
+) {
+    val extras = LocalLiquidExtras.current
+    val tint = when (pressure) {
+        MemoryPressureLevel.OPTIMAL -> extras.accentSecondary
+        MemoryPressureLevel.MODERATE -> extras.accentPrimary
+        MemoryPressureLevel.HIGH -> extras.statusWarn
+        MemoryPressureLevel.CRITICAL -> extras.statusError
+    }
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(999.dp),
+        color = tint.copy(alpha = if (extras.isDark) 0.14f else 0.10f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.40f))
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+        )
+    }
+}
+
+@Composable
 private fun SectionHeader(
     icon: ImageVector,
     accent: Color,
@@ -391,7 +607,11 @@ private fun SwitchRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp)
+        ) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -415,12 +635,14 @@ private fun SwitchRow(
 private fun OpenSourceStackCard() {
     val extras = LocalLiquidExtras.current
     val stack = listOf(
-        "yt-dlp (Unlicense)" to "1000+ extractors: YouTube, Shorts, Live, TikTok, FB/IG Reels, X, Twitch",
+        "yt-dlp (Unlicense)" to "1000+ extractors & open online search (YouTube, YT Music, SoundCloud, Bilibili, Shorts, Live, TikTok, IG)",
         "FFmpeg (LGPL / GPL)" to "Full codec muxing & transcoding: H.264, H.265/HEVC, VP9, AV1, AAC, Opus, MP3, FLAC, Vorbis, WAV",
-        "aria2c (GPLv2)" to "Lightweight multi-connection HTTP/HTTPS download accelerator",
-        "youtubedl-android (GPLv3)" to "Native Android JNI bridge bundling Python, yt-dlp, FFmpeg, aria2c",
-        "Jetpack Media3 ExoPlayer (Apache 2.0)" to "In-app adaptive HLS, DASH, MKV, WebM, MP4, FLAC, Opus playback + Hardware EQ",
-        "AndroidX Room, DataStore & Compose M3 (Apache 2.0)" to "Reactive disk-backed 100-item queue without RAM bloat"
+        "PrismFlow DSP Vocal Cut & Stem Lab" to "Open-source STFT Mid/Side spectral separation (Vocal Cut + Isolated Vocals) for any audio or video",
+        "Polyphonic FFT -> Standard MIDI (.mid)" to "Harmonic Product Spectrum note transcription to SMF Format 0 with instrument selection",
+        "PrismDeck Dual-Deck DJ Engine" to "Real-time AudioTrack PCM mixer: Crossfader, Pitch/BPM Sync, 3-Band EQ, Sweep Filter, Hot Cues, Loops, Echo/Flanger/Reverb, Synth Pads",
+        "Adreno / Mali Hardware Render Optimizer" to "Prefers Qualcomm c2.qti.* or ARM/MTK/Exynos hardware MediaCodecs with GPU/RAM adaptive buffering",
+        "aria2c (GPLv2) & youtubedl-android (GPLv3)" to "Native multi-connection downloader & Python/FFmpeg JNI runtime",
+        "Jetpack Media3 ExoPlayer, Room & Compose M3 (Apache 2.0)" to "In-app adaptive playback + Hardware EQ + disk-backed 100-item queue"
     )
 
     LiquidGlassCard(

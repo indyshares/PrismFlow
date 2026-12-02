@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.model.FormatOption
 import com.example.data.model.SourcePlatform
+import com.example.data.model.computeDeviceMaxWorkers
 import com.example.data.model.sanitizeMediaFileName
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,6 +29,14 @@ class ExampleUnitTest {
         assertTrue(SourcePlatform.isPlaylistUrl("https://soundcloud.com/artist-name/sets/my-mix"))
         assertFalse(SourcePlatform.isPlaylistUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
         assertFalse(SourcePlatform.isPlaylistUrl("https://www.tiktok.com/@user/video/123456"))
+    }
+
+    @Test
+    fun computeDeviceMaxWorkersScalesWithSpecs() {
+        assertEquals(3, computeDeviceMaxWorkers(cpuCores = 4, totalRamMb = 2048L))
+        assertEquals(6, computeDeviceMaxWorkers(cpuCores = 8, totalRamMb = 3920L))
+        assertEquals(8, computeDeviceMaxWorkers(cpuCores = 8, totalRamMb = 8192L))
+        assertEquals(12, computeDeviceMaxWorkers(cpuCores = 12, totalRamMb = 12288L))
     }
 
     @Test
@@ -69,5 +78,184 @@ class ExampleUnitTest {
             "[ LIVE] 3 หุ้นส่วนเปิดร้านอาหาร",
             sanitizeMediaFileName("[🔴LIVE] 3 หุ้นส่วนเปิดร้านอาหาร")
         )
+    }
+
+    @Test
+    fun stftVocalCutSeparatesCenterVocalFromStereoInstrumental() {
+        val sr = com.example.engine.OpenSourceAudioProcessor.SAMPLE_RATE
+        val n = 8192
+        val left = FloatArray(n)
+        val right = FloatArray(n)
+        for (i in 0 until n) {
+            val t = i.toDouble() / sr
+            // Center vocal (1kHz identical in L and R) + stereo guitar panned out of phase (330Hz)
+            val vocalCenter = (0.55 * kotlin.math.sin(2.0 * kotlin.math.PI * 1000.0 * t)).toFloat()
+            val sideInstr = (0.35 * kotlin.math.sin(2.0 * kotlin.math.PI * 330.0 * t)).toFloat()
+            left[i] = vocalCenter + sideInstr
+            right[i] = vocalCenter - sideInstr
+        }
+
+        val (instr, vocal) = com.example.engine.OpenSourceAudioProcessor.processStftStemsPcm(
+            leftIn = left,
+            rightIn = right,
+            vocalStrength = 0.96f,
+            preserveBass = true
+        )
+
+        var instrEnergy = 0.0
+        var vocalEnergy = 0.0
+        for (i in 2048 until (n - 2048)) {
+            instrEnergy += (instr.first[i] * instr.first[i] + instr.second[i] * instr.second[i])
+            vocalEnergy += (vocal.first[i] * vocal.first[i])
+        }
+        assertTrue("Instrumental stem should retain stereo side energy", instrEnergy > 5.0)
+        assertTrue("Vocal stem should capture centered vocal energy", vocalEnergy > 5.0)
+    }
+
+    @Test
+    fun audioToMidiGeneratesValidSmfFormat0HeaderAndNotes() {
+        val sr = 44100
+        val n = 16384
+        val a4 = FloatArray(n) { i ->
+            val t = i.toDouble() / sr
+            (0.8 * kotlin.math.sin(2.0 * kotlin.math.PI * 440.0 * t)).toFloat()
+        }
+        val midi = com.example.engine.OpenSourceAudioProcessor.transcribeMonoPcmToMidiBytes(
+            monoPcm = a4,
+            sampleRate = sr,
+            programNumber = 0,
+            sensitivity = 0.75f
+        )
+        assertTrue(midi.size > 32)
+        assertEquals("MThd", String(midi, 0, 4, Charsets.US_ASCII))
+        val text = String(midi, Charsets.US_ASCII)
+        assertTrue(text.contains("MTrk"))
+    }
+
+    @Test
+    fun botErrorDetectionWorksForYouTubeSignInAndRateLimits() {
+        assertTrue(
+            com.example.engine.MediaExtractorEngine.isBotOrAuthError(
+                "ERROR: [youtube] YVVTZgwYwVo: Sign in to confirm you're not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication."
+            )
+        )
+        assertTrue(com.example.engine.MediaExtractorEngine.isBotOrAuthError("HTTP Error 403: Forbidden"))
+        assertTrue(com.example.engine.MediaExtractorEngine.isBotOrAuthError("HTTP Error 429: Too Many Requests"))
+        assertFalse(com.example.engine.MediaExtractorEngine.isBotOrAuthError("Network timeout while connecting"))
+        assertFalse(com.example.engine.MediaExtractorEngine.isBotOrAuthError(null))
+    }
+
+    @Test
+    fun searchDefaultsToYouTubeBuiltInBrowser() {
+        val initial = com.example.ui.OnlineSearchUiState()
+        assertEquals(com.example.data.model.SearchPlatform.YOUTUBE, initial.selectedPlatform)
+        assertEquals(com.example.ui.SearchSurfaceMode.BUILT_IN_BROWSER, initial.surfaceMode)
+        assertEquals("https://m.youtube.com/", initial.browserCurrentUrl)
+    }
+
+    @Test
+    fun configureAutoMidiAndExplorerViewsAreAvailable() {
+        val cfg = com.example.ui.CaptureConfigState()
+        assertEquals(com.example.engine.MidiInstrumentPreset.PIANO, cfg.midiInstrument)
+        assertEquals(0.92f, cfg.vocalCutStrength, 0.001f)
+        assertTrue(cfg.preserveBass)
+        assertEquals(0.65f, cfg.midiSensitivity, 0.001f)
+        assertEquals(4, com.example.ui.LibraryViewMode.entries.size)
+        val folder = com.example.data.db.LibraryFolderEntity(name = "Rock Mix")
+        assertEquals("Rock Mix", folder.name)
+        assertEquals(-1f, folder.posX)
+
+        val spec = com.example.data.model.DownloadRequestSpec(
+            url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            vocalCutStrength = 0.85f,
+            preserveBass = false,
+            midiSensitivity = 0.72f
+        )
+        assertEquals(0.85f, spec.vocalCutStrength, 0.001f)
+        assertFalse(spec.preserveBass)
+        assertEquals(0.72f, spec.midiSensitivity, 0.001f)
+
+        val search = com.example.ui.OnlineSearchUiState()
+        assertTrue(search.stagedItems.isEmpty())
+        assertEquals(null, search.activeBrowserMediaUrl)
+    }
+
+    @Test
+    fun timelineClipSplitPreservesTotalEffectiveDuration() {
+        val clip = com.example.engine.TimelineClip(
+            id = "clip_1",
+            sourcePathOrUri = "/tmp/sample.mp4",
+            title = "Sample Mix",
+            isVideo = true,
+            totalSourceDurationMs = 60_000L,
+            trimStartMs = 0L,
+            trimEndMs = 60_000L,
+            speed = 2.0f
+        )
+        assertEquals(30_000L, clip.effectiveDurationMs)
+
+        val splitResult = com.example.engine.MediaEditorEngine.splitTimelineClip(
+            clips = listOf(clip),
+            clipId = "clip_1",
+            splitOffsetInClipEffectiveMs = 10_000L
+        )
+        assertEquals(2, splitResult.size)
+        assertEquals(0L, splitResult[0].trimStartMs)
+        assertEquals(20_000L, splitResult[0].trimEndMs)
+        assertEquals(20_000L, splitResult[1].trimStartMs)
+        assertEquals(60_000L, splitResult[1].trimEndMs)
+        assertEquals(30_000L, splitResult.sumOf { it.effectiveDurationMs })
+    }
+
+    @Test
+    fun batchCutterBuilds10EqualSongsCleanly() {
+        val segments = com.example.engine.MediaEditorEngine.buildEqualCutterSegments(
+            baseTitle = "Full Album Mix",
+            totalDurationMs = 3_000_000L,
+            partsCount = 10
+        )
+        assertEquals(10, segments.size)
+        assertEquals(0L, segments.first().startMs)
+        assertEquals(3_000_000L, segments.last().endMs)
+        for (i in 0 until segments.size - 1) {
+            assertEquals(segments[i].endMs, segments[i + 1].startMs)
+            assertEquals(300_000L, segments[i].durationMs)
+        }
+    }
+
+    @Test
+    fun batchCutterAddsSplitPointAndDetectsSilenceValleys() {
+        val initial = com.example.engine.MediaEditorEngine.buildEqualCutterSegments(
+            baseTitle = "Mixtape",
+            totalDurationMs = 120_000L,
+            partsCount = 1
+        )
+        val updated = com.example.engine.MediaEditorEngine.addSplitPointToSegments(
+            existing = initial,
+            splitPointMs = 45_000L,
+            totalDurationMs = 120_000L,
+            baseTitle = "Mixtape"
+        )
+        assertEquals(2, updated.size)
+        assertEquals(45_000L, updated[0].endMs)
+        assertEquals(45_000L, updated[1].startMs)
+
+        // Synthetic 100-bucket energy envelope with 2 clear quiet gaps around 1/3 and 2/3
+        val envelope = MutableList(100) { idx ->
+            when {
+                idx in 32..35 -> 0.08f
+                idx in 66..69 -> 0.10f
+                else -> 0.85f
+            }
+        }
+        val detected = com.example.engine.OpenSourceAudioProcessor.detectSplitPointsFromEnvelope(
+            peaks = envelope,
+            durationMs = 300_000L,
+            minSilenceRatio = 0.24f,
+            minSegmentMs = 20_000L
+        )
+        assertEquals(2, detected.size)
+        assertTrue(detected[0] in 90_000L..112_000L)
+        assertTrue(detected[1] in 190_000L..215_000L)
     }
 }

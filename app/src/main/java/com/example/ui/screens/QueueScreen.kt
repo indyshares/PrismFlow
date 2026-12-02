@@ -3,8 +3,10 @@ package com.example.ui.screens
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,15 +18,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DownloadForOffline
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -42,6 +48,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +61,7 @@ import com.example.data.db.DownloadEntity
 import com.example.data.model.DownloadStatus
 import com.example.data.model.MemoryTelemetry
 import com.example.data.model.formatDuration
+import com.example.ui.QueueViewMode
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.LiquidGradientButton
 import com.example.ui.components.LiquidProgressTrack
@@ -68,6 +77,8 @@ fun QueueScreen(
     activeQueueCount: Int,
     maxQueueLimit: Int,
     runningCount: Int,
+    viewMode: QueueViewMode,
+    onViewModeChange: (QueueViewMode) -> Unit,
     onPauseItem: (Long) -> Unit,
     onResumeItem: (Long) -> Unit,
     onCancelItem: (Long) -> Unit,
@@ -80,15 +91,23 @@ fun QueueScreen(
 ) {
     val extras = LocalLiquidExtras.current
 
-    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        LazyColumn(
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        val gridColumns = if (maxWidth >= 600.dp) 3 else 2
+        val activeColumns = if (viewMode == QueueViewMode.GRID && queueItems.isNotEmpty()) gridColumns else 1
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(activeColumns),
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 760.dp),
+                .widthIn(max = 820.dp),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item {
+            item(key = "ram_telemetry_card", span = { GridItemSpan(maxLineSpan) }) {
                 MemoryTelemetryCard(
                     telemetry = memoryTelemetry,
                     activeQueueCount = activeQueueCount,
@@ -98,7 +117,31 @@ fun QueueScreen(
             }
 
             if (queueItems.isNotEmpty()) {
-                item {
+                item(key = "queue_view_bar", span = { GridItemSpan(maxLineSpan) }) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = lStr(R.string.queue_items_header, queueItems.size),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                        )
+
+                        QueueViewToggle(
+                            viewMode = viewMode,
+                            onSelect = onViewModeChange
+                        )
+                    }
+                }
+
+                item(key = "queue_bulk_actions", span = { GridItemSpan(maxLineSpan) }) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -164,20 +207,105 @@ fun QueueScreen(
             }
 
             if (queueItems.isEmpty()) {
-                item {
+                item(key = "empty_queue_card", span = { GridItemSpan(maxLineSpan) }) {
                     EmptyQueueCard(onGoToCapture = onGoToCapture)
                 }
             } else {
                 items(queueItems, key = { it.id }) { item ->
-                    QueueItemCard(
-                        item = item,
-                        onPause = { onPauseItem(item.id) },
-                        onResume = { onResumeItem(item.id) },
-                        onCancel = { onCancelItem(item.id) },
-                        onMoveToFront = { onMoveToFront(item.id) }
-                    )
+                    if (viewMode == QueueViewMode.GRID) {
+                        QueueItemGridCard(
+                            item = item,
+                            onPause = { onPauseItem(item.id) },
+                            onResume = { onResumeItem(item.id) },
+                            onCancel = { onCancelItem(item.id) }
+                        )
+                    } else {
+                        QueueItemCard(
+                            item = item,
+                            onPause = { onPauseItem(item.id) },
+                            onResume = { onResumeItem(item.id) },
+                            onCancel = { onCancelItem(item.id) },
+                            onMoveToFront = { onMoveToFront(item.id) }
+                        )
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun QueueViewToggle(
+    viewMode: QueueViewMode,
+    onSelect: (QueueViewMode) -> Unit
+) {
+    val extras = LocalLiquidExtras.current
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = extras.glassContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Row(
+            modifier = Modifier.padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            QueueViewToggleButton(
+                selected = viewMode == QueueViewMode.LIST,
+                icon = Icons.AutoMirrored.Rounded.ViewList,
+                label = lStr(R.string.view_mode_list),
+                onClick = { onSelect(QueueViewMode.LIST) },
+                testTag = "queue_view_list"
+            )
+            QueueViewToggleButton(
+                selected = viewMode == QueueViewMode.GRID,
+                icon = Icons.Rounded.GridView,
+                label = lStr(R.string.view_mode_grid),
+                onClick = { onSelect(QueueViewMode.GRID) },
+                testTag = "queue_view_grid"
+            )
+        }
+    }
+}
+
+@Composable
+private fun QueueViewToggleButton(
+    selected: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val extras = LocalLiquidExtras.current
+    Surface(
+        modifier = Modifier
+            .height(40.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+        shape = RoundedCornerShape(999.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        border = if (selected) BorderStroke(1.dp, extras.accentPrimary.copy(alpha = 0.7f)) else null
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(17.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                ),
+                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
         }
     }
 }
@@ -385,6 +513,237 @@ private fun QueueItemCard(
         }
     }
 }
+
+@Composable
+private fun QueueItemGridCard(
+    item: DownloadEntity,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val extras = LocalLiquidExtras.current
+    val statusColor by animateColorAsState(
+        targetValue = when (item.status) {
+            DownloadStatus.DOWNLOADING, DownloadStatus.REMUXING -> extras.accentSecondary
+            DownloadStatus.ANALYZING, DownloadStatus.QUEUED -> extras.accentPrimary
+            DownloadStatus.PAUSED -> extras.statusWarn
+            DownloadStatus.FAILED, DownloadStatus.CANCELLED -> extras.statusError
+            DownloadStatus.COMPLETED -> extras.accentSecondary
+        },
+        label = "grid_status_color"
+    )
+
+    LiquidGlassCard(
+        cornerRadius = 20.dp,
+        highlightAccent = statusColor,
+        contentPadding = PaddingValues(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("queue_grid_card_${item.id}")
+    ) {
+        // 16:9-style fixed banner thumbnail with crisp overlaid platform badge & progress %
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(92.dp)
+                .clip(RoundedCornerShape(13.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            contentAlignment = Alignment.Center
+        ) {
+            if (!item.thumbnailUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = item.thumbnailUrl,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                PlatformBadge(platform = item.platform)
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0x40050912), Color.Transparent, Color(0x99050912))
+                        )
+                    )
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .padding(6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PlatformBadge(platform = item.platform)
+
+                if (item.status == DownloadStatus.DOWNLOADING || item.status == DownloadStatus.REMUXING) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color(0xDF08101E),
+                        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.65f))
+                    ) {
+                        Text(
+                            text = "${item.progressPercent.toInt()}%",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = statusColor,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
+        // Consistent 2-line title so adjacent cards never become uneven
+        Text(
+            text = item.title,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onSurface,
+            minLines = 2,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        // Single-line codec tag
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.50f))
+        ) {
+            Text(
+                text = item.displayCodecLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+            )
+        }
+
+        // Fixed 6.dp progress slot so grid rows remain cleanly aligned
+        when {
+            item.status == DownloadStatus.DOWNLOADING || item.status == DownloadStatus.REMUXING -> {
+                LiquidProgressTrack(
+                    progress = item.progressPercent / 100f,
+                    colorStart = extras.accentPrimary,
+                    colorEnd = extras.accentSecondary,
+                    height = 6.dp
+                )
+            }
+            item.status == DownloadStatus.ANALYZING -> {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(999.dp)),
+                    color = statusColor,
+                    trackColor = extras.trackBackground
+                )
+            }
+            item.status == DownloadStatus.PAUSED && item.progressPercent > 0f -> {
+                LiquidProgressTrack(
+                    progress = item.progressPercent / 100f,
+                    colorStart = statusColor.copy(alpha = 0.7f),
+                    colorEnd = statusColor,
+                    height = 6.dp
+                )
+            }
+            else -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(extras.trackBackground)
+                )
+            }
+        }
+
+        // Full status text cleanly positioned below the progress bar (2 lines fixed height)
+        val gridStatusText = if (!item.errorMessage.isNullOrBlank()) {
+            item.errorMessage
+        } else {
+            buildString {
+                append(item.statusLine)
+                if (item.etaSeconds > 0 && item.status == DownloadStatus.DOWNLOADING) {
+                    append(" • ${formatDuration(item.etaSeconds)}")
+                }
+            }
+        }
+        Text(
+            text = gridStatusText,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = if (!item.errorMessage.isNullOrBlank()) extras.statusError else statusColor,
+            minLines = 2,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        // Clean symmetric 2-button bar with 48.dp touch targets that never clips on compact phones
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val (primaryIcon, primaryDesc, primaryTint, primaryAction) = when (item.status) {
+                DownloadStatus.PAUSED -> Quad(Icons.Rounded.PlayArrow, "Resume download", extras.accentSecondary, onResume)
+                DownloadStatus.FAILED, DownloadStatus.CANCELLED -> Quad(Icons.Rounded.Refresh, "Retry download", extras.accentPrimary, onResume)
+                else -> Quad(Icons.Rounded.Pause, "Pause download", MaterialTheme.colorScheme.onSurface, onPause)
+            }
+
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = primaryAction),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = primaryIcon,
+                        contentDescription = primaryDesc,
+                        tint = primaryTint,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            Surface(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onCancel),
+                shape = RoundedCornerShape(14.dp),
+                color = extras.statusError.copy(alpha = if (extras.isDark) 0.16f else 0.10f),
+                border = BorderStroke(1.dp, extras.statusError.copy(alpha = 0.45f))
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Remove from queue",
+                        tint = extras.statusError,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+private data class Quad<A, B, C, D>(
+    val first: A,
+    val second: B,
+    val third: C,
+    val fourth: D
+)
 
 @Composable
 private fun EmptyQueueCard(onGoToCapture: () -> Unit) {

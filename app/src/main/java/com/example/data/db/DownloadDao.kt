@@ -69,8 +69,39 @@ interface DownloadDao {
     @Query("UPDATE downloads SET priorityOrder = :newPriority WHERE id = :id")
     suspend fun updatePriority(id: Long, newPriority: Long)
 
+    @Query("SELECT * FROM downloads WHERE id IN (:ids)")
+    suspend fun getByIds(ids: List<Long>): List<DownloadEntity>
+
+    @Query("UPDATE downloads SET title = :title, outputFilePath = :outputFilePath, publicUriString = :publicUriString, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun renameLibraryItem(
+        id: Long,
+        title: String,
+        outputFilePath: String?,
+        publicUriString: String?,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query("UPDATE downloads SET folderId = :folderId, posX = -1, posY = -1, updatedAt = :updatedAt WHERE id IN (:ids)")
+    suspend fun moveItemsToFolder(
+        ids: List<Long>,
+        folderId: Long?,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query("UPDATE downloads SET folderId = NULL WHERE folderId = :folderId")
+    suspend fun clearFolderReference(folderId: Long)
+
+    @Query("UPDATE downloads SET posX = :posX, posY = :posY WHERE id = :id")
+    suspend fun updatePosition(id: Long, posX: Float, posY: Float)
+
+    @Query("UPDATE downloads SET posX = -1, posY = -1")
+    suspend fun resetAllLibraryPositions()
+
     @Query("DELETE FROM downloads WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM downloads WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
 
     @Query("DELETE FROM downloads WHERE statusName IN ('FAILED', 'CANCELLED')")
     suspend fun clearFailedAndCancelled()

@@ -6,10 +6,13 @@ import com.example.data.db.DownloadEntity
 import com.example.data.model.AnalyzedMedia
 import com.example.data.model.AudioCodecPref
 import com.example.data.model.AudioContainer
+import com.example.data.model.AudioPostProcessMode
 import com.example.data.model.DownloadMode
 import com.example.data.model.DownloadRequestSpec
 import com.example.data.model.EngineInitState
 import com.example.data.model.FormatOption
+import com.example.data.model.OnlineSearchResult
+import com.example.data.model.SearchPlatform
 import com.example.data.model.SourcePlatform
 import com.example.data.model.VideoCodecPref
 import com.example.data.model.VideoContainer
@@ -85,6 +88,120 @@ class MediaExtractorEngine(private val context: Context) {
             .getOrDefault("yt-dlp bundled")
     }
 
+    /**
+     * Open-source online search powered by yt-dlp extractors (ytsearch / scsearch / bilisearch).
+     */
+    suspend fun searchOnline(
+        query: String,
+        platform: SearchPlatform,
+        limit: Int = 15
+    ): Result<List<OnlineSearchResult>> = withContext(Dispatchers.IO) {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Empty search query"))
+        }
+
+        val ready = ensureInitialized()
+        if (!ready) {
+            val msg = (_initState.value as? EngineInitState.Error)?.message ?: "Engine unavailable"
+            return@withContext Result.failure(IllegalStateException(msg))
+        }
+
+        val count = limit.coerceIn(1, 25)
+        val searchExpr = when (platform) {
+            SearchPlatform.YOUTUBE -> "ytsearch$count:$cleanQuery"
+            SearchPlatform.YOUTUBE_MUSIC -> "ytsearch$count:$cleanQuery official audio"
+            SearchPlatform.SOUNDCLOUD -> "scsearch$count:$cleanQuery"
+            SearchPlatform.BILIBILI -> "bilisearch$count:$cleanQuery"
+            else -> "ytsearch$count:$cleanQuery"
+        }
+
+        val ytSearchDir = File(context.cacheDir, "yt_search_cookies").apply { mkdirs() }
+        runCatching {
+            val request = YoutubeDLRequest(searchExpr).apply {
+                addOption("--flat-playlist")
+                addOption("--dump-single-json")
+                addOption("--no-warnings")
+                addOption("--ignore-errors")
+                addOption("--socket-timeout", "18")
+                applyAntiBotAndCookies(this, searchExpr, ytSearchDir, PRIMARY_YT_CLIENTS)
+            }
+            val response = YoutubeDL.getInstance().execute(request)
+            val rawOut = response.out.trim()
+            val jsonStart = rawOut.indexOf('{')
+            if (jsonStart < 0) {
+                return@runCatching emptyList<OnlineSearchResult>()
+            }
+
+            val root = org.json.JSONObject(rawOut.substring(jsonStart))
+            val entries = root.optJSONArray("entries") ?: return@runCatching emptyList<OnlineSearchResult>()
+            val results = mutableListOf<OnlineSearchResult>()
+
+            for (i in 0 until entries.length()) {
+                val entry = entries.optJSONObject(i) ?: continue
+                val title = entry.optString("title").trim()
+                if (title.isBlank() ||
+                    title.equals("[Private video]", ignoreCase = true) ||
+                    title.equals("[Deleted video]", ignoreCase = true)
+                ) {
+                    continue
+                }
+
+                val entryId = entry.optString("id").trim()
+                val webpageUrl = entry.optString("webpage_url").trim()
+                val rawUrl = entry.optString("url").trim()
+                val ieKey = entry.optString("ie_key").trim().lowercase()
+
+                val resolvedUrl = when {
+                    webpageUrl.startsWith("http://", ignoreCase = true) ||
+                        webpageUrl.startsWith("https://", ignoreCase = true) -> webpageUrl
+                    rawUrl.startsWith("http://", ignoreCase = true) ||
+                        rawUrl.startsWith("https://", ignoreCase = true) -> rawUrl
+                    entryId.isNotBlank() && (platform == SearchPlatform.YOUTUBE ||
+                        platform == SearchPlatform.YOUTUBE_MUSIC ||
+                        ieKey.contains("youtube")) -> "https://www.youtube.com/watch?v=$entryId"
+                    else -> ""
+                }
+                if (resolvedUrl.isBlank()) continue
+
+                val uploader = entry.optString("uploader").takeIf { it.isNotBlank() }
+                    ?: entry.optString("channel").takeIf { it.isNotBlank() }
+                    ?: platform.displayName
+                val durationSec = entry.optDouble("duration", 0.0)
+                    .takeIf { !it.isNaN() && it > 0.0 }?.toLong() ?: 0L
+                val thumbUrl = entry.optString("thumbnail").takeIf { it.isNotBlank() }
+                    ?: entry.optJSONArray("thumbnails")?.let { arr ->
+                        if (arr.length() > 0) {
+                            arr.optJSONObject(arr.length() - 1)?.optString("url")?.takeIf { it.isNotBlank() }
+                        } else null
+                    }
+                    ?: if (entryId.isNotBlank() && (platform == SearchPlatform.YOUTUBE || platform == SearchPlatform.YOUTUBE_MUSIC)) {
+                        "https://i.ytimg.com/vi/$entryId/hqdefault.jpg"
+                    } else null
+
+                val views = entry.optLong("view_count", 0L)
+                val viewsLabel = when {
+                    views >= 1_000_000L -> String.format("%.1fM views", views / 1_000_000.0)
+                    views >= 1_000L -> String.format("%.1fK views", views / 1_000.0)
+                    views > 0L -> "$views views"
+                    else -> ""
+                }
+
+                results += OnlineSearchResult(
+                    id = entryId.ifBlank { "${i}_${resolvedUrl.hashCode()}" },
+                    title = title,
+                    url = resolvedUrl,
+                    uploader = uploader,
+                    durationSec = durationSec,
+                    thumbnailUrl = thumbUrl,
+                    platform = SourcePlatform.detect(resolvedUrl),
+                    viewCountText = viewsLabel
+                )
+            }
+            results
+        }
+    }
+
     suspend fun analyzeUrl(rawUrl: String): Result<AnalyzedMedia> = withContext(Dispatchers.IO) {
         val ready = ensureInitialized()
         if (!ready) {
@@ -97,17 +214,37 @@ class MediaExtractorEngine(private val context: Context) {
             return@withContext Result.failure(IllegalArgumentException("Empty URL"))
         }
 
+        val probeDir = File(context.cacheDir, "yt_analyze_cookies").apply { mkdirs() }
         runCatching {
-            val request = YoutubeDLRequest(cleanUrl).apply {
-                if (SourcePlatform.isPlaylistUrl(cleanUrl)) {
-                    addOption("--playlist-items", "1")
-                } else {
-                    addOption("--no-playlist")
+            val info = runCatching {
+                val request = YoutubeDLRequest(cleanUrl).apply {
+                    if (SourcePlatform.isPlaylistUrl(cleanUrl)) {
+                        addOption("--playlist-items", "1")
+                    } else {
+                        addOption("--no-playlist")
+                    }
+                    addOption("--socket-timeout", "18")
+                    addOption("--no-warnings")
+                    applyAntiBotAndCookies(this, cleanUrl, probeDir, PRIMARY_YT_CLIENTS)
                 }
-                addOption("--socket-timeout", "18")
-                addOption("--no-warnings")
+                YoutubeDL.getInstance().getInfo(request)
+            }.getOrElse { firstErr ->
+                if (isBotOrAuthError(firstErr.message)) {
+                    val fallbackReq = YoutubeDLRequest(cleanUrl).apply {
+                        if (SourcePlatform.isPlaylistUrl(cleanUrl)) {
+                            addOption("--playlist-items", "1")
+                        } else {
+                            addOption("--no-playlist")
+                        }
+                        addOption("--socket-timeout", "18")
+                        addOption("--no-warnings")
+                        applyAntiBotAndCookies(this, cleanUrl, probeDir, FALLBACK_YT_CLIENTS)
+                    }
+                    YoutubeDL.getInstance().getInfo(fallbackReq)
+                } else {
+                    throw firstErr
+                }
             }
-            val info = YoutubeDL.getInstance().getInfo(request)
             val platform = SourcePlatform.detect(cleanUrl)
 
             val parsedFormats = (info.formats ?: emptyList())
@@ -152,16 +289,35 @@ class MediaExtractorEngine(private val context: Context) {
         }
 
         val cappedLimit = maxItems.coerceIn(1, 100)
+        val probeDir = File(context.cacheDir, "yt_playlist_cookies").apply { mkdirs() }
         runCatching {
-            val request = YoutubeDLRequest(cleanUrl).apply {
-                addOption("--flat-playlist")
-                addOption("--dump-single-json")
-                addOption("--no-warnings")
-                addOption("--ignore-errors")
-                addOption("--socket-timeout", "20")
-                addOption("--playlist-end", cappedLimit.toString())
+            val response = runCatching {
+                val request = YoutubeDLRequest(cleanUrl).apply {
+                    addOption("--flat-playlist")
+                    addOption("--dump-single-json")
+                    addOption("--no-warnings")
+                    addOption("--ignore-errors")
+                    addOption("--socket-timeout", "20")
+                    addOption("--playlist-end", cappedLimit.toString())
+                    applyAntiBotAndCookies(this, cleanUrl, probeDir, PRIMARY_YT_CLIENTS)
+                }
+                YoutubeDL.getInstance().execute(request)
+            }.getOrElse { firstErr ->
+                if (isBotOrAuthError(firstErr.message)) {
+                    val fallbackReq = YoutubeDLRequest(cleanUrl).apply {
+                        addOption("--flat-playlist")
+                        addOption("--dump-single-json")
+                        addOption("--no-warnings")
+                        addOption("--ignore-errors")
+                        addOption("--socket-timeout", "20")
+                        addOption("--playlist-end", cappedLimit.toString())
+                        applyAntiBotAndCookies(this, cleanUrl, probeDir, FALLBACK_YT_CLIENTS)
+                    }
+                    YoutubeDL.getInstance().execute(fallbackReq)
+                } else {
+                    throw firstErr
+                }
             }
-            val response = YoutubeDL.getInstance().execute(request)
             val rawOut = response.out.trim()
             val jsonStart = rawOut.indexOf('{')
             if (jsonStart < 0) {
@@ -253,7 +409,9 @@ class MediaExtractorEngine(private val context: Context) {
     fun buildDownloadRequest(
         entity: DownloadEntity,
         stagingDir: File,
-        isMemoryConstrained: Boolean
+        isMemoryConstrained: Boolean,
+        ffmpegThreads: Int = 2,
+        youtubeClientProfile: String = PRIMARY_YT_CLIENTS
     ): YoutubeDLRequest {
         val request = YoutubeDLRequest(entity.url)
         request.addOption("--no-playlist")
@@ -263,13 +421,23 @@ class MediaExtractorEngine(private val context: Context) {
         request.addOption("--retries", "5")
         request.addOption("--fragment-retries", "5")
         request.addOption("--concurrent-fragments", if (isMemoryConstrained) "1" else "2")
+        applyAntiBotAndCookies(request, entity.url, stagingDir, youtubeClientProfile)
 
-        // Stage safely with ID while writing UTF-8 info JSON so Thai & Unicode titles export cleanly
         request.addOption("--write-info-json")
         request.addOption("-o", "${stagingDir.absolutePath}/stage_%(id)s.%(ext)s")
 
+        val isPureMidiPreset = entity.mode == DownloadMode.AUDIO_ONLY &&
+            (entity.audioContainer == AudioContainer.MIDI || entity.audioCodec == AudioCodecPref.MIDI)
+        val wantsAudioOnlyAutoStem = entity.mode == DownloadMode.AUDIO_ONLY &&
+            entity.postProcessMode != AudioPostProcessMode.NONE &&
+            (entity.audioContainer == AudioContainer.AUTO || entity.audioContainer == AudioContainer.MIDI)
+
         val customId = entity.customFormatId
-        if (!customId.isNullOrBlank()) {
+        if (isPureMidiPreset || wantsAudioOnlyAutoStem) {
+            request.addOption("-x")
+            request.addOption("--audio-format", "wav")
+            request.addOption("--audio-quality", "0")
+        } else if (!customId.isNullOrBlank()) {
             val selected = if (entity.mode == DownloadMode.VIDEO_AUDIO && !customId.contains("+")) {
                 "$customId+bestaudio/$customId/best"
             } else {
@@ -287,21 +455,48 @@ class MediaExtractorEngine(private val context: Context) {
         if (entity.isLiveStream) {
             request.addOption("--hls-use-mpegts")
             request.addOption("--live-from-start")
-        } else if (entity.useAria2c && isAria2cAvailable && entity.mode != DownloadMode.AUDIO_ONLY) {
+        } else if (entity.useAria2c && isAria2cAvailable && entity.mode != DownloadMode.AUDIO_ONLY && !isPureMidiPreset) {
             request.addOption("--downloader", "aria2c")
             request.addOption("--downloader-args", "aria2c:-x 6 -s 6 -k 1M")
         }
 
         if (isFfmpegAvailable) {
             request.addOption("--add-metadata")
+            request.addOption("--postprocessor-args", "ffmpeg:-threads ${ffmpegThreads.coerceIn(1, 16)}")
         }
 
         return request
     }
 
+    private fun applyAntiBotAndCookies(
+        request: YoutubeDLRequest,
+        targetUrl: String,
+        cookieDir: File,
+        youtubeClientProfile: String
+    ) {
+        request.addOption("--no-check-certificates")
+        request.addOption("--geo-bypass")
+        request.addOption("--user-agent", MOBILE_USER_AGENT)
+
+        val lower = targetUrl.lowercase()
+        val isYoutube = lower.contains("youtube.com") ||
+            lower.contains("youtu.be") ||
+            lower.startsWith("ytsearch")
+        if (isYoutube) {
+            request.addOption("--extractor-args", "youtube:player_client=$youtubeClientProfile")
+        }
+
+        CookieBridge.exportCookiesForUrl(context, targetUrl, cookieDir)?.let { cookiesFile ->
+            if (cookiesFile.exists() && cookiesFile.length() > 32L) {
+                request.addOption("--cookies", cookiesFile.absolutePath)
+            }
+        }
+    }
+
     private fun configureAudioOnly(request: YoutubeDLRequest, entity: DownloadEntity) {
         request.addOption("-x")
         val targetAudioFormat = when {
+            entity.audioContainer == AudioContainer.MIDI || entity.audioCodec == AudioCodecPref.MIDI -> "wav"
             entity.audioContainer != AudioContainer.AUTO -> entity.audioContainer.ext
             entity.audioCodec.audioFormatArg != null -> entity.audioCodec.audioFormatArg!!
             else -> "best"
@@ -395,5 +590,18 @@ class MediaExtractorEngine(private val context: Context) {
 
     companion object {
         private const val TAG = "MediaExtractorEngine"
+        const val PRIMARY_YT_CLIENTS = "android_vr,android,ios,mweb"
+        const val FALLBACK_YT_CLIENTS = "tv,android_vr,web_safari,mweb"
+        private const val MOBILE_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+        fun isBotOrAuthError(message: String?): Boolean {
+            val m = message?.lowercase().orEmpty()
+            return m.contains("confirm you're not a bot") ||
+                m.contains("sign in to confirm") ||
+                m.contains("cookies-from-browser") ||
+                m.contains("http error 403") ||
+                m.contains("http error 429")
+        }
     }
 }

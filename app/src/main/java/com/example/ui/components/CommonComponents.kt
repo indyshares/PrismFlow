@@ -166,6 +166,53 @@ fun MemoryTelemetryCard(
                 )
             }
         }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val cpuColor = when (telemetry.cpuPressure) {
+                MemoryPressureLevel.OPTIMAL -> extras.accentSecondary
+                MemoryPressureLevel.MODERATE -> extras.accentPrimary
+                MemoryPressureLevel.HIGH -> extras.statusWarn
+                MemoryPressureLevel.CRITICAL -> extras.statusError
+            }
+            val gpuColor = when (telemetry.gpuPressure) {
+                MemoryPressureLevel.OPTIMAL -> extras.accentSecondary
+                MemoryPressureLevel.MODERATE -> extras.accentPrimary
+                MemoryPressureLevel.HIGH -> extras.statusWarn
+                MemoryPressureLevel.CRITICAL -> extras.statusError
+            }
+            Surface(
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(999.dp),
+                color = cpuColor.copy(alpha = if (extras.isDark) 0.14f else 0.10f),
+                border = BorderStroke(1.dp, cpuColor.copy(alpha = 0.40f))
+            ) {
+                Text(
+                    text = lStr(R.string.guard_cpu_chip, telemetry.cpuLoadPercent, telemetry.cpuPressure.label.substringBefore(" ")),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = cpuColor,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+            Surface(
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(999.dp),
+                color = gpuColor.copy(alpha = if (extras.isDark) 0.14f else 0.10f),
+                border = BorderStroke(1.dp, gpuColor.copy(alpha = 0.40f))
+            ) {
+                Text(
+                    text = lStr(R.string.guard_gpu_chip, telemetry.gpuLoadPercent, telemetry.gpuPressure.label.substringBefore(" ")),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = gpuColor,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+        }
     }
 }
 

@@ -103,12 +103,22 @@ import kotlinx.coroutines.isActive
 import java.io.File
 import kotlin.math.roundToInt
 
-private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "opus", "flac", "ogg", "wav", "aac", "weba")
+import com.example.data.model.GpuVendor
+import com.example.data.model.MemoryPressureLevel
+import com.example.engine.HardwareRenderOptimizer
+import android.media.MediaPlayer
+
+private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "opus", "flac", "ogg", "wav", "aac", "weba", "mid", "midi")
 
 fun isAudioDownload(item: DownloadEntity): Boolean {
     if (item.mode == DownloadMode.AUDIO_ONLY) return true
     val ext = item.outputFilePath?.substringAfterLast('.', "")?.lowercase().orEmpty()
     return ext in AUDIO_EXTENSIONS
+}
+
+fun isMidiDownload(item: DownloadEntity): Boolean {
+    val ext = item.outputFilePath?.substringAfterLast('.', "")?.lowercase().orEmpty()
+    return ext == "mid" || ext == "midi" || item.audioContainer.ext == "mid"
 }
 
 @Composable
@@ -159,7 +169,11 @@ fun VideoPlayerDialog(
     var durationMs by remember { mutableStateOf((item.durationSec * 1000L).coerceAtLeast(0L)) }
 
     val exoPlayer = remember(mediaUri) {
-        ExoPlayer.Builder(context).build().apply {
+        HardwareRenderOptimizer.createOptimizedExoPlayer(
+            context = context,
+            gpuVendor = GpuVendor.ADRENO,
+            pressureLevel = MemoryPressureLevel.OPTIMAL
+        ).apply {
             setMediaItem(MediaItem.fromUri(mediaUri))
             prepare()
             playWhenReady = true
@@ -202,7 +216,10 @@ fun VideoPlayerDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (isFullscreen) Modifier.fillMaxSize() else Modifier.padding(horizontal = 12.dp)),
+                .then(
+                    if (isFullscreen) Modifier.fillMaxSize()
+                    else Modifier.padding(horizontal = 12.dp).heightIn(max = 760.dp)
+                ),
             shape = RoundedCornerShape(if (isFullscreen) 0.dp else 28.dp),
             color = theaterBg,
             border = if (isFullscreen) null else BorderStroke(
@@ -213,6 +230,7 @@ fun VideoPlayerDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(if (isFullscreen) Modifier.fillMaxSize() else Modifier.verticalScroll(rememberScrollState()))
                     .padding(if (isFullscreen) 12.dp else 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -505,15 +523,34 @@ fun AudioPlayerDialog(
     val bandSliders = remember { mutableStateListOf(0.5f, 0.5f, 0.5f, 0.5f, 0.5f) }
     var bassStrengthNormalized by remember { mutableFloatStateOf(0f) }
 
-    val exoPlayer = remember(mediaUri) {
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(mediaUri))
-            prepare()
-            playWhenReady = true
-        }
+    val isMidi = remember(item) { isMidiDownload(item) }
+    val midiPlayer = remember(mediaUri, isMidi) {
+        if (isMidi) {
+            runCatching {
+                MediaPlayer().apply {
+                    setDataSource(context, mediaUri)
+                    prepare()
+                    start()
+                }
+            }.getOrNull()
+        } else null
     }
 
-    DisposableEffect(exoPlayer) {
+    val exoPlayer = remember(mediaUri, isMidi) {
+        if (!isMidi) {
+            HardwareRenderOptimizer.createOptimizedExoPlayer(
+                context = context,
+                gpuVendor = GpuVendor.ADRENO,
+                pressureLevel = MemoryPressureLevel.OPTIMAL
+            ).apply {
+                setMediaItem(MediaItem.fromUri(mediaUri))
+                prepare()
+                playWhenReady = true
+            }
+        } else null
+    }
+
+    DisposableEffect(exoPlayer, midiPlayer) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
@@ -524,21 +561,32 @@ fun AudioPlayerDialog(
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (exoPlayer.duration > 0L && exoPlayer.duration != C.TIME_UNSET) {
-                    durationMs = exoPlayer.duration
+                val p = exoPlayer ?: return
+                if (p.duration > 0L && p.duration != C.TIME_UNSET) {
+                    durationMs = p.duration
                 }
-                if (exoPlayer.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
-                    audioSessionId = exoPlayer.audioSessionId
+                if (p.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
+                    audioSessionId = p.audioSessionId
                 }
             }
         }
-        exoPlayer.addListener(listener)
-        if (exoPlayer.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
-            audioSessionId = exoPlayer.audioSessionId
+        exoPlayer?.let { p ->
+            p.addListener(listener)
+            if (p.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
+                audioSessionId = p.audioSessionId
+            }
+        }
+        midiPlayer?.let { mp ->
+            durationMs = mp.duration.toLong().coerceAtLeast(0L)
+            isPlaying = mp.isPlaying
+            audioSessionId = mp.audioSessionId
+            mp.setOnCompletionListener { isPlaying = false }
         }
         onDispose {
-            exoPlayer.removeListener(listener)
-            exoPlayer.release()
+            exoPlayer?.removeListener(listener)
+            exoPlayer?.release()
+            runCatching { midiPlayer?.stop() }
+            runCatching { midiPlayer?.release() }
         }
     }
 
@@ -625,14 +673,22 @@ fun AudioPlayerDialog(
         }
     }
 
-    LaunchedEffect(exoPlayer) {
+    LaunchedEffect(exoPlayer, midiPlayer) {
         while (isActive) {
-            currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-            if (exoPlayer.duration > 0L && exoPlayer.duration != C.TIME_UNSET) {
-                durationMs = exoPlayer.duration
-            }
-            if (exoPlayer.audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId != exoPlayer.audioSessionId) {
-                audioSessionId = exoPlayer.audioSessionId
+            if (exoPlayer != null) {
+                currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                if (exoPlayer.duration > 0L && exoPlayer.duration != C.TIME_UNSET) {
+                    durationMs = exoPlayer.duration
+                }
+                if (exoPlayer.audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId != exoPlayer.audioSessionId) {
+                    audioSessionId = exoPlayer.audioSessionId
+                }
+            } else if (midiPlayer != null) {
+                runCatching {
+                    currentPosMs = midiPlayer.currentPosition.toLong().coerceAtLeast(0L)
+                    durationMs = midiPlayer.duration.toLong().coerceAtLeast(0L)
+                    isPlaying = midiPlayer.isPlaying
+                }
             }
             delay(250L)
         }
@@ -775,7 +831,11 @@ fun AudioPlayerDialog(
                     val maxSeek = durationMs.coerceAtLeast(1L).toFloat()
                     Slider(
                         value = currentPosMs.coerceAtMost(durationMs).toFloat(),
-                        onValueChange = { exoPlayer.seekTo(it.toLong()) },
+                        onValueChange = { target ->
+                            val targetMs = target.toLong()
+                            exoPlayer?.seekTo(targetMs)
+                            midiPlayer?.let { runCatching { it.seekTo(targetMs.toInt()) } }
+                        },
                         valueRange = 0f..maxSeek,
                         colors = SliderDefaults.colors(
                             thumbColor = extras.accentSecondary,
@@ -810,7 +870,8 @@ fun AudioPlayerDialog(
                     IconButton(
                         onClick = {
                             loopEnabled = !loopEnabled
-                            exoPlayer.repeatMode = if (loopEnabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                            exoPlayer?.repeatMode = if (loopEnabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                            midiPlayer?.isLooping = loopEnabled
                         },
                         modifier = Modifier.size(48.dp)
                     ) {
@@ -822,7 +883,11 @@ fun AudioPlayerDialog(
                     }
 
                     IconButton(
-                        onClick = { exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)) },
+                        onClick = {
+                            val pos = (currentPosMs - 10_000L).coerceAtLeast(0L)
+                            exoPlayer?.seekTo(pos)
+                            midiPlayer?.let { runCatching { it.seekTo(pos.toInt()) } }
+                        },
                         modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
@@ -833,7 +898,21 @@ fun AudioPlayerDialog(
                     }
 
                     FilledTonalIconButton(
-                        onClick = { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() },
+                        onClick = {
+                            if (exoPlayer != null) {
+                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                            } else if (midiPlayer != null) {
+                                runCatching {
+                                    if (midiPlayer.isPlaying) {
+                                        midiPlayer.pause()
+                                        isPlaying = false
+                                    } else {
+                                        midiPlayer.start()
+                                        isPlaying = true
+                                    }
+                                }
+                            }
+                        },
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = extras.accentSecondary,
                             contentColor = if (extras.isDark) Color(0xFF04140D) else Color.White
@@ -852,7 +931,9 @@ fun AudioPlayerDialog(
                     IconButton(
                         onClick = {
                             val maxTarget = if (durationMs > 0L) durationMs else Long.MAX_VALUE
-                            exoPlayer.seekTo((exoPlayer.currentPosition + 10_000L).coerceAtMost(maxTarget))
+                            val target = (currentPosMs + 10_000L).coerceAtMost(maxTarget)
+                            exoPlayer?.seekTo(target)
+                            midiPlayer?.let { runCatching { it.seekTo(target.toInt()) } }
                         },
                         modifier = Modifier.size(48.dp)
                     ) {
@@ -866,8 +947,9 @@ fun AudioPlayerDialog(
                     TextButton(
                         onClick = {
                             speedIndex = (speedIndex + 1) % speeds.size
-                            exoPlayer.setPlaybackSpeed(speeds[speedIndex])
+                            exoPlayer?.setPlaybackSpeed(speeds[speedIndex])
                         },
+                        enabled = !isMidi,
                         modifier = Modifier.testTag("audio_speed_button")
                     ) {
                         Text(
@@ -1064,7 +1146,9 @@ fun AudioPlayerDialog(
                 ) {
                     OutlinedButton(
                         onClick = {
-                            exoPlayer.pause()
+                            exoPlayer?.pause()
+                            runCatching { midiPlayer?.pause() }
+                            isPlaying = false
                             onOpenWith(item)
                         },
                         shape = RoundedCornerShape(999.dp),

@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/app_icon_fluxdl_1795882962798"
+        android:drawable="@drawable/ic_prismflow_minimal_1796208825860"
         android:gravity="center" />
 </layer-list>

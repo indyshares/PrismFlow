@@ -4,6 +4,7 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.example.data.model.AudioCodecPref
 import com.example.data.model.AudioContainer
+import com.example.data.model.AudioPostProcessMode
 import com.example.data.model.DownloadMode
 import com.example.data.model.DownloadStatus
 import com.example.data.model.ResolutionPref
@@ -26,6 +27,14 @@ data class DownloadEntity(
     val videoCodecName: String = VideoCodecPref.AUTO.name,
     val audioCodecName: String = AudioCodecPref.AUTO.name,
     val resolutionName: String = ResolutionPref.BEST.name,
+    val postProcessModeName: String = AudioPostProcessMode.NONE.name,
+    val vocalCutStrength: Float = 0.92f,
+    val preserveBass: Boolean = true,
+    val midiInstrumentName: String = "PIANO",
+    val midiSensitivity: Float = 0.65f,
+    val folderId: Long? = null,
+    val posX: Float = -1f,
+    val posY: Float = -1f,
     val customFormatId: String? = null,
     val isLiveStream: Boolean = false,
     val useAria2c: Boolean = false,
@@ -63,12 +72,15 @@ data class DownloadEntity(
     val resolution: ResolutionPref
         get() = runCatching { ResolutionPref.valueOf(resolutionName) }.getOrDefault(ResolutionPref.BEST)
 
+    val postProcessMode: AudioPostProcessMode
+        get() = runCatching { AudioPostProcessMode.valueOf(postProcessModeName) }.getOrDefault(AudioPostProcessMode.NONE)
+
     val status: DownloadStatus
         get() = runCatching { DownloadStatus.valueOf(statusName) }.getOrDefault(DownloadStatus.QUEUED)
 
     val displayCodecLabel: String
         get() = codecSummary.ifBlank {
-            when (mode) {
+            val base = when (mode) {
                 DownloadMode.AUDIO_ONLY -> {
                     val fmt = if (audioContainer == AudioContainer.AUTO) audioCodec.label else audioContainer.label
                     "Audio • $fmt"
@@ -83,6 +95,12 @@ data class DownloadEntity(
                     val vc = if (videoCodec == VideoCodecPref.AUTO) videoContainer.label else videoCodec.label
                     "$res • $vc"
                 }
+            }
+            when (postProcessMode) {
+                AudioPostProcessMode.NONE -> base
+                AudioPostProcessMode.VOCAL_CUT -> "$base • Vocal Cut"
+                AudioPostProcessMode.SPLIT_STEMS -> "$base • Vocals+Music"
+                AudioPostProcessMode.MIDI_CONVERT -> "MIDI (.mid)"
             }
         }
 }

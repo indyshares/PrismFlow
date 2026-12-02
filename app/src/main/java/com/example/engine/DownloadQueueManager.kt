@@ -6,11 +6,16 @@ import android.os.Build
 import android.util.Log
 import com.example.data.db.DownloadDao
 import com.example.data.db.DownloadEntity
+import com.example.data.model.AudioCodecPref
+import com.example.data.model.AudioContainer
+import com.example.data.model.AudioPostProcessMode
+import com.example.data.model.DownloadMode
 import com.example.data.model.DownloadRequestSpec
 import com.example.data.model.DownloadStatus
 import com.example.data.model.EnqueueResult
 import com.example.data.model.MemoryPressureLevel
 import com.example.data.model.SourcePlatform
+import com.example.data.model.sanitizeMediaFileName
 import com.example.data.settings.EngineSettings
 import com.example.data.settings.SettingsRepository
 import com.yausername.youtubedl_android.YoutubeDL
@@ -69,7 +74,13 @@ class DownloadQueueManager(
             dao.recoverInterruptedDownloads()
             settingsRepo.settingsFlow.collect { settings ->
                 latestSettings = settings
-                memoryMonitor.updatePolicy(settings.maxConcurrentDownloads, settings.memoryGuardEnabled)
+                memoryMonitor.updatePolicy(
+                    userMaxConcurrency = settings.maxConcurrentDownloads,
+                    memoryGuardEnabled = settings.memoryGuardEnabled,
+                    cpuGuardEnabled = settings.cpuGuardEnabled,
+                    gpuGuardEnabled = settings.gpuGuardEnabled,
+                    renderComputeMode = settings.renderComputeMode
+                )
                 schedulePendingDownloads()
             }
         }
@@ -123,6 +134,11 @@ class DownloadQueueManager(
                     videoCodecName = spec.videoCodec.name,
                     audioCodecName = spec.audioCodec.name,
                     resolutionName = spec.resolution.name,
+                    postProcessModeName = spec.postProcessMode.name,
+                    vocalCutStrength = spec.vocalCutStrength,
+                    preserveBass = spec.preserveBass,
+                    midiInstrumentName = spec.midiInstrumentName,
+                    midiSensitivity = spec.midiSensitivity,
                     customFormatId = spec.customFormatId,
                     isLiveStream = spec.isLiveStream || platform == SourcePlatform.YOUTUBE_LIVE,
                     useAria2c = spec.useAria2c,
@@ -161,11 +177,22 @@ class DownloadQueueManager(
         cancelRunningProcess(id)
         removeOverlay(id)
         val entity = dao.getById(id)
-        if (entity?.outputFilePath != null && entity.status == DownloadStatus.COMPLETED) {
-            runCatching { File(entity.outputFilePath).delete() }
+        if (entity != null) {
+            exporter.deleteExportedMedia(entity.outputFilePath, entity.publicUriString)
         }
         dao.deleteById(id)
         schedulePendingDownloads()
+    }
+
+    suspend fun deleteLibraryItems(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        val entities = dao.getByIds(ids)
+        entities.forEach { entity ->
+            cancelRunningProcess(entity.id)
+            removeOverlay(entity.id)
+            exporter.deleteExportedMedia(entity.outputFilePath, entity.publicUriString)
+        }
+        dao.deleteByIds(ids)
     }
 
     suspend fun moveToFront(id: Long) {
@@ -283,10 +310,15 @@ class DownloadQueueManager(
                 }
             }
 
-            val isConstrained = memoryMonitor.telemetry.value.pressureLevel != MemoryPressureLevel.OPTIMAL
-            val request = extractorEngine.buildDownloadRequest(currentItem, stagingDir, isConstrained)
+            val telemetrySnap = memoryMonitor.sampleNow()
+            val isConstrained = telemetrySnap.pressureLevel != MemoryPressureLevel.OPTIMAL
             val processId = "flux_proc_${itemId}_${System.currentTimeMillis()}"
             processIds[itemId] = processId
+
+            memoryMonitor.updateActiveWorkload(
+                downloadWorkers = activeJobs.size,
+                renderWorkers = _liveProgressOverlay.value.values.count { it.isIndeterminate }
+            )
 
             val connectingStatus = "Connecting to ${currentItem.platform.displayName}…"
             _liveProgressOverlay.value = _liveProgressOverlay.value + (
@@ -295,45 +327,82 @@ class DownloadQueueManager(
             dao.updateStatus(itemId, DownloadStatus.DOWNLOADING.name, connectingStatus)
             updateForegroundServiceState(activeJobs.size, memoryMonitor.telemetry.value.pressureLevel, force = true)
 
-            var lastDbWriteTime = 0L
-            YoutubeDL.getInstance().execute(request, processId) { progress, etaInSeconds, line ->
-                val rawProgress = if (progress.isNaN()) -1f else progress
-                val clamped = if (rawProgress < 0f) 0f else rawProgress.coerceIn(0f, 100f)
-                val cleanLine = line.trim().take(120)
-                val isMuxing = cleanLine.contains("ffmpeg", ignoreCase = true) ||
-                    cleanLine.contains("Merger", ignoreCase = true) ||
-                    cleanLine.contains("ExtractAudio", ignoreCase = true) ||
-                    cleanLine.contains("Fixup", ignoreCase = true)
-
-                val displayLine = when {
-                    isMuxing -> "FFmpeg converting & merging…"
-                    cleanLine.isNotBlank() -> cleanLine
-                    rawProgress >= 0f -> "Downloading ${clamped.toInt()}%"
-                    else -> "Preparing stream…"
-                }
-
-                _liveProgressOverlay.value = _liveProgressOverlay.value + (
-                    itemId to LiveProgressSnapshot(
-                        progress = if (isMuxing && clamped <= 0f) 99f else clamped,
-                        etaSeconds = etaInSeconds,
-                        statusLine = displayLine,
-                        title = currentItem.title,
-                        isIndeterminate = isMuxing || rawProgress < 0f
-                    )
+            suspend fun runWithClientProfile(clientProfile: String) {
+                val request = extractorEngine.buildDownloadRequest(
+                    entity = currentItem,
+                    stagingDir = stagingDir,
+                    isMemoryConstrained = isConstrained,
+                    ffmpegThreads = telemetrySnap.recommendedFfmpegThreads,
+                    youtubeClientProfile = clientProfile
                 )
+                var lastDbWriteTime = 0L
+                YoutubeDL.getInstance().execute(request, processId) { progress, etaInSeconds, line ->
+                    val rawProgress = if (progress.isNaN()) -1f else progress
+                    val clamped = if (rawProgress < 0f) 0f else rawProgress.coerceIn(0f, 100f)
+                    val cleanLine = line.trim().take(120)
+                    val isMuxing = cleanLine.contains("ffmpeg", ignoreCase = true) ||
+                        cleanLine.contains("Merger", ignoreCase = true) ||
+                        cleanLine.contains("ExtractAudio", ignoreCase = true) ||
+                        cleanLine.contains("Fixup", ignoreCase = true)
 
-                val now = System.currentTimeMillis()
-                updateForegroundServiceState(activeJobs.size, memoryMonitor.telemetry.value.pressureLevel, force = isMuxing)
+                    val displayLine = when {
+                        isMuxing -> "FFmpeg converting & merging…"
+                        cleanLine.isNotBlank() -> cleanLine
+                        rawProgress >= 0f -> "Downloading ${clamped.toInt()}%"
+                        else -> "Preparing stream…"
+                    }
 
-                if (now - lastDbWriteTime > 450L) {
-                    lastDbWriteTime = now
-                    scope.launch {
-                        if (isMuxing) {
-                            dao.updateStatus(itemId, DownloadStatus.REMUXING.name, displayLine)
-                        } else {
-                            dao.updateProgress(itemId, clamped, etaInSeconds, displayLine)
+                    _liveProgressOverlay.value = _liveProgressOverlay.value + (
+                        itemId to LiveProgressSnapshot(
+                            progress = if (isMuxing && clamped <= 0f) 99f else clamped,
+                            etaSeconds = etaInSeconds,
+                            statusLine = displayLine,
+                            title = currentItem.title,
+                            isIndeterminate = isMuxing || rawProgress < 0f
+                        )
+                    )
+
+                    val now = System.currentTimeMillis()
+                    updateForegroundServiceState(activeJobs.size, memoryMonitor.telemetry.value.pressureLevel, force = isMuxing)
+
+                    if (now - lastDbWriteTime > 450L) {
+                        lastDbWriteTime = now
+                        scope.launch {
+                            if (isMuxing) {
+                                dao.updateStatus(itemId, DownloadStatus.REMUXING.name, displayLine)
+                            } else {
+                                dao.updateProgress(itemId, clamped, etaInSeconds, displayLine)
+                            }
                         }
                     }
+                }
+            }
+
+            try {
+                runWithClientProfile(MediaExtractorEngine.PRIMARY_YT_CLIENTS)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (firstErr: Throwable) {
+                if (MediaExtractorEngine.isBotOrAuthError(firstErr.message)) {
+                    _liveProgressOverlay.value = _liveProgressOverlay.value + (
+                        itemId to LiveProgressSnapshot(0f, 0L, "Switching player client & syncing browser session…", currentItem.title, isIndeterminate = true)
+                        )
+                    dao.updateStatus(itemId, DownloadStatus.DOWNLOADING.name, "Switching player client & cookies…")
+                    stagingDir.listFiles()?.forEach { f ->
+                        if (f.name.endsWith(".part") || f.name.endsWith(".ytdl")) f.delete()
+                    }
+                    try {
+                        runWithClientProfile(MediaExtractorEngine.FALLBACK_YT_CLIENTS)
+                    } catch (secondErr: Throwable) {
+                        if (MediaExtractorEngine.isBotOrAuthError(secondErr.message)) {
+                            throw IllegalStateException(
+                                "YouTube bot check triggered. Open Search -> Browser (YouTube), sign in once, then tap Retry. (${secondErr.message?.take(100)})"
+                            )
+                        }
+                        throw secondErr
+                    }
+                } else {
+                    throw firstErr
                 }
             }
 
@@ -364,33 +433,230 @@ class DownloadQueueManager(
                     it.isFile && it.length() > 0L &&
                         !it.name.endsWith(".part") &&
                         !it.name.endsWith(".ytdl") &&
-                        !it.name.endsWith(".info.json")
+                        !it.name.endsWith(".info.json") &&
+                        it.name != "webview_cookies.txt"
                 }
                 ?.maxByOrNull { it.lastModified() }
                 ?: throw IllegalStateException("Download completed but output file was empty")
 
-            val exportingStatus = "Saving to Downloads/PrismFlow…"
-            _liveProgressOverlay.value = _liveProgressOverlay.value + (
-                itemId to LiveProgressSnapshot(100f, 0L, exportingStatus, currentItem.title, isIndeterminate = true)
+            val effectivePostMode = when {
+                currentItem.audioContainer == AudioContainer.MIDI ||
+                    currentItem.audioCodec == AudioCodecPref.MIDI ||
+                    currentItem.postProcessMode == AudioPostProcessMode.MIDI_CONVERT -> AudioPostProcessMode.MIDI_CONVERT
+                else -> currentItem.postProcessMode
+            }
+
+            if (effectivePostMode == AudioPostProcessMode.MIDI_CONVERT) {
+                val isPureMidiPreset = currentItem.mode == DownloadMode.AUDIO_ONLY &&
+                    (currentItem.audioContainer == AudioContainer.MIDI || currentItem.audioCodec == AudioCodecPref.MIDI)
+                val instrument = MidiInstrumentPreset.entries.firstOrNull {
+                    it.name == currentItem.midiInstrumentName
+                } ?: MidiInstrumentPreset.PIANO
+
+                val inputForMidi = if (isPureMidiPreset) {
+                    outputFile.absolutePath
+                } else {
+                    val exportedOrig = exporter.exportToDownloads(outputFile, preferredTitle = currentItem.title)
+                    val finishedOrig = (dao.getById(itemId) ?: currentItem).copy(
+                        statusName = DownloadStatus.COMPLETED.name,
+                        progressPercent = 100f,
+                        etaSeconds = 0L,
+                        statusLine = "Saved • ${outputFile.extension.uppercase()} (+ MIDI)",
+                        outputFilePath = exportedOrig.localFilePath,
+                        publicUriString = exportedOrig.publicUriString,
+                        fileSizeBytes = exportedOrig.fileSizeBytes,
+                        codecSummary = "${currentItem.displayCodecLabel} • ${outputFile.extension.uppercase()}",
+                        updatedAt = System.currentTimeMillis(),
+                        errorMessage = null
+                    )
+                    dao.update(finishedOrig)
+                    exportedOrig.localFilePath
+                }
+
+                val midiStageDir = File(stagingDir, "midi_out")
+                val safeBase = sanitizeMediaFileName(currentItem.title)
+                val midiResult = OpenSourceAudioProcessor.transcribeToMidi(
+                    context = context,
+                    inputPathOrUri = inputForMidi,
+                    outputDir = midiStageDir,
+                    baseName = safeBase,
+                    instrument = instrument,
+                    sensitivity = currentItem.midiSensitivity,
+                    onProgress = { p, msg ->
+                        _liveProgressOverlay.value = _liveProgressOverlay.value + (
+                            itemId to LiveProgressSnapshot(90f + p * 10f, 0L, msg, currentItem.title, isIndeterminate = false)
+                            )
+                    }
+                ).getOrThrow()
+
+                val midiTitle = if (isPureMidiPreset) currentItem.title else "${currentItem.title} (MIDI)"
+                val exported = exporter.exportToDownloads(midiResult, preferredTitle = midiTitle)
+                if (isPureMidiPreset) {
+                    val finished = (dao.getById(itemId) ?: currentItem).copy(
+                        modeName = DownloadMode.AUDIO_ONLY.name,
+                        audioContainerName = AudioContainer.MIDI.name,
+                        statusName = DownloadStatus.COMPLETED.name,
+                        progressPercent = 100f,
+                        etaSeconds = 0L,
+                        statusLine = "Saved • MIDI",
+                        outputFilePath = exported.localFilePath,
+                        publicUriString = exported.publicUriString,
+                        fileSizeBytes = exported.fileSizeBytes,
+                        codecSummary = "MIDI (.mid) • ${instrument.label}",
+                        updatedAt = System.currentTimeMillis(),
+                        errorMessage = null
+                    )
+                    dao.update(finished)
+                } else {
+                    dao.insert(
+                        currentItem.copy(
+                            id = 0L,
+                            title = midiTitle,
+                            uploader = instrument.label,
+                            modeName = DownloadMode.AUDIO_ONLY.name,
+                            audioContainerName = AudioContainer.MIDI.name,
+                            audioCodecName = AudioCodecPref.MIDI.name,
+                            statusName = DownloadStatus.COMPLETED.name,
+                            progressPercent = 100f,
+                            etaSeconds = 0L,
+                            statusLine = "Saved • Auto MIDI",
+                            outputFilePath = exported.localFilePath,
+                            publicUriString = exported.publicUriString,
+                            fileSizeBytes = exported.fileSizeBytes,
+                            codecSummary = "MIDI (.mid) • ${instrument.label}",
+                            updatedAt = System.currentTimeMillis() + 1L,
+                            errorMessage = null
+                        )
+                    )
+                }
+            } else if (effectivePostMode == AudioPostProcessMode.VOCAL_CUT ||
+                effectivePostMode == AudioPostProcessMode.SPLIT_STEMS
+            ) {
+                val keepOriginalVideo = currentItem.mode != DownloadMode.AUDIO_ONLY
+                if (keepOriginalVideo) {
+                    val exportedOrig = exporter.exportToDownloads(outputFile, preferredTitle = currentItem.title)
+                    val finishedOrig = (dao.getById(itemId) ?: currentItem).copy(
+                        statusName = DownloadStatus.COMPLETED.name,
+                        progressPercent = 100f,
+                        etaSeconds = 0L,
+                        statusLine = "Saved • ${outputFile.extension.uppercase()} (+ Vocal Cut)",
+                        outputFilePath = exportedOrig.localFilePath,
+                        publicUriString = exportedOrig.publicUriString,
+                        fileSizeBytes = exportedOrig.fileSizeBytes,
+                        codecSummary = "${currentItem.displayCodecLabel} • ${outputFile.extension.uppercase()}",
+                        updatedAt = System.currentTimeMillis(),
+                        errorMessage = null
+                    )
+                    dao.update(finishedOrig)
+                }
+
+                val stemStageDir = File(stagingDir, "stem_out")
+                val safeBase = sanitizeMediaFileName(currentItem.title)
+                val splitResult = OpenSourceAudioProcessor.separateVocalsAndMusic(
+                    context = context,
+                    inputPathOrUri = outputFile.absolutePath,
+                    outputDir = stemStageDir,
+                    baseName = safeBase,
+                    produceInstrumental = true,
+                    produceVocal = effectivePostMode == AudioPostProcessMode.SPLIT_STEMS,
+                    vocalSuppressionStrength = currentItem.vocalCutStrength,
+                    preserveBass = currentItem.preserveBass,
+                    onProgress = { p, msg ->
+                        _liveProgressOverlay.value = _liveProgressOverlay.value + (
+                            itemId to LiveProgressSnapshot(85f + p * 14f, 0L, msg, currentItem.title, isIndeterminate = false)
+                            )
+                    }
+                ).getOrThrow()
+
+                val instrFile = splitResult.instrumentalFile
+                    ?: throw IllegalStateException("Vocal Cut output missing")
+                val instrTitle = "${currentItem.title} (Vocal Cut)"
+                val exportedInstr = exporter.exportToDownloads(instrFile, preferredTitle = instrTitle)
+
+                if (keepOriginalVideo) {
+                    dao.insert(
+                        currentItem.copy(
+                            id = 0L,
+                            title = instrTitle,
+                            modeName = DownloadMode.AUDIO_ONLY.name,
+                            audioContainerName = AudioContainer.WAV.name,
+                            statusName = DownloadStatus.COMPLETED.name,
+                            progressPercent = 100f,
+                            etaSeconds = 0L,
+                            statusLine = "Saved • Vocal Cut",
+                            outputFilePath = exportedInstr.localFilePath,
+                            publicUriString = exportedInstr.publicUriString,
+                            fileSizeBytes = exportedInstr.fileSizeBytes,
+                            codecSummary = "Vocal Cut • WAV",
+                            updatedAt = System.currentTimeMillis() + 1L,
+                            errorMessage = null
+                        )
+                    )
+                } else {
+                    val finished = (dao.getById(itemId) ?: currentItem).copy(
+                        title = instrTitle,
+                        modeName = DownloadMode.AUDIO_ONLY.name,
+                        audioContainerName = AudioContainer.WAV.name,
+                        statusName = DownloadStatus.COMPLETED.name,
+                        progressPercent = 100f,
+                        etaSeconds = 0L,
+                        statusLine = "Saved • Vocal Cut",
+                        outputFilePath = exportedInstr.localFilePath,
+                        publicUriString = exportedInstr.publicUriString,
+                        fileSizeBytes = exportedInstr.fileSizeBytes,
+                        codecSummary = "Vocal Cut • WAV",
+                        updatedAt = System.currentTimeMillis(),
+                        errorMessage = null
+                    )
+                    dao.update(finished)
+                }
+
+                splitResult.vocalFile?.let { vocalFile ->
+                    val vocalTitle = "${currentItem.title} (Vocals)"
+                    val exportedVocal = exporter.exportToDownloads(vocalFile, preferredTitle = vocalTitle)
+                    dao.insert(
+                        currentItem.copy(
+                            id = 0L,
+                            title = vocalTitle,
+                            modeName = DownloadMode.AUDIO_ONLY.name,
+                            audioContainerName = AudioContainer.WAV.name,
+                            statusName = DownloadStatus.COMPLETED.name,
+                            progressPercent = 100f,
+                            etaSeconds = 0L,
+                            statusLine = "Saved • Isolated Vocals",
+                            outputFilePath = exportedVocal.localFilePath,
+                            publicUriString = exportedVocal.publicUriString,
+                            fileSizeBytes = exportedVocal.fileSizeBytes,
+                            codecSummary = "Vocals Stem • WAV",
+                            updatedAt = System.currentTimeMillis() + 2L,
+                            errorMessage = null
+                        )
+                    )
+                }
+            } else {
+                val exportingStatus = "Saving to Downloads/PrismFlow…"
+                _liveProgressOverlay.value = _liveProgressOverlay.value + (
+                    itemId to LiveProgressSnapshot(100f, 0L, exportingStatus, currentItem.title, isIndeterminate = true)
+                    )
+                dao.updateStatus(itemId, DownloadStatus.REMUXING.name, exportingStatus)
+                updateForegroundServiceState(activeJobs.size, memoryMonitor.telemetry.value.pressureLevel, force = true)
+
+                val exported = exporter.exportToDownloads(outputFile, preferredTitle = currentItem.title)
+
+                val finished = (dao.getById(itemId) ?: currentItem).copy(
+                    statusName = DownloadStatus.COMPLETED.name,
+                    progressPercent = 100f,
+                    etaSeconds = 0L,
+                    statusLine = "Saved • ${outputFile.extension.uppercase()}",
+                    outputFilePath = exported.localFilePath,
+                    publicUriString = exported.publicUriString,
+                    fileSizeBytes = exported.fileSizeBytes,
+                    codecSummary = "${currentItem.displayCodecLabel} • ${outputFile.extension.uppercase()}",
+                    updatedAt = System.currentTimeMillis(),
+                    errorMessage = null
                 )
-            dao.updateStatus(itemId, DownloadStatus.REMUXING.name, exportingStatus)
-            updateForegroundServiceState(activeJobs.size, memoryMonitor.telemetry.value.pressureLevel, force = true)
-
-            val exported = exporter.exportToDownloads(outputFile, preferredTitle = currentItem.title)
-
-            val finished = (dao.getById(itemId) ?: currentItem).copy(
-                statusName = DownloadStatus.COMPLETED.name,
-                progressPercent = 100f,
-                etaSeconds = 0L,
-                statusLine = "Saved • ${outputFile.extension.uppercase()}",
-                outputFilePath = exported.localFilePath,
-                publicUriString = exported.publicUriString,
-                fileSizeBytes = exported.fileSizeBytes,
-                codecSummary = "${currentItem.displayCodecLabel} • ${outputFile.extension.uppercase()}",
-                updatedAt = System.currentTimeMillis(),
-                errorMessage = null
-            )
-            dao.update(finished)
+                dao.update(finished)
+            }
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
@@ -408,6 +674,10 @@ class DownloadQueueManager(
             processIds.remove(itemId)
             activeJobs.remove(itemId)
             removeOverlay(itemId)
+            memoryMonitor.updateActiveWorkload(
+                downloadWorkers = activeJobs.size,
+                renderWorkers = _liveProgressOverlay.value.values.count { it.isIndeterminate }
+            )
             runCatching { stagingDir.deleteRecursively() }
             schedulePendingDownloads()
         }

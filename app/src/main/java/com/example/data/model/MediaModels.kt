@@ -14,6 +14,9 @@ enum class SourcePlatform(val displayName: String, val shortTag: String) {
     VIMEO("Vimeo", "VIMEO"),
     SOUNDCLOUD("SoundCloud", "SC"),
     REDDIT("Reddit", "REDDIT"),
+    BILIBILI("Bilibili", "BILI"),
+    PEERTUBE("PeerTube", "PT"),
+    ARCHIVE("Internet Archive", "ARC"),
     GENERIC("Direct / Web", "WEB");
 
     companion object {
@@ -31,6 +34,9 @@ enum class SourcePlatform(val displayName: String, val shortTag: String) {
                 url.contains("vimeo.com") -> VIMEO
                 url.contains("soundcloud.com") -> SOUNDCLOUD
                 url.contains("reddit.com") || url.contains("redd.it") -> REDDIT
+                url.contains("bilibili.com") || url.contains("b23.tv") -> BILIBILI
+                url.contains("archive.org") -> ARCHIVE
+                url.contains("peertube") || url.contains("sepiasearch.org") -> PEERTUBE
                 else -> GENERIC
             }
         }
@@ -46,6 +52,39 @@ enum class SourcePlatform(val displayName: String, val shortTag: String) {
                 url.contains("/album/")
         }
     }
+}
+
+enum class SearchPlatform(
+    val displayName: String,
+    val shortTag: String,
+    val searchPageTemplate: String,
+    val supportsDirectYtDlpSearch: Boolean
+) {
+    YOUTUBE("YouTube", "YT", "https://m.youtube.com/results?search_query=%s", true),
+    YOUTUBE_MUSIC("YT Music", "YTM", "https://music.youtube.com/search?q=%s", true),
+    SOUNDCLOUD("SoundCloud", "SC", "https://m.soundcloud.com/search?q=%s", true),
+    BILIBILI("Bilibili", "BILI", "https://search.bilibili.com/all?keyword=%s", true),
+    PEERTUBE("PeerTube", "PT", "https://sepiasearch.org/search?search=%s", false),
+    ARCHIVE("Archive.org", "ARC", "https://archive.org/search?query=%s", false),
+    WEB("Open Web", "WEB", "https://duckduckgo.com/?q=%s", false)
+}
+
+data class OnlineSearchResult(
+    val id: String,
+    val title: String,
+    val url: String,
+    val uploader: String,
+    val durationSec: Long,
+    val thumbnailUrl: String?,
+    val platform: SourcePlatform,
+    val viewCountText: String = ""
+)
+
+enum class AudioPostProcessMode(val label: String) {
+    NONE("Standard"),
+    VOCAL_CUT("Vocal Cut"),
+    SPLIT_STEMS("Vocals + Music"),
+    MIDI_CONVERT("Audio to MIDI")
 }
 
 enum class DownloadMode(val label: String) {
@@ -68,7 +107,8 @@ enum class AudioContainer(val ext: String, val label: String) {
     OPUS("opus", "Opus"),
     FLAC("flac", "FLAC"),
     VORBIS("vorbis", "Ogg Vorbis"),
-    WAV("wav", "WAV")
+    WAV("wav", "WAV"),
+    MIDI("mid", "MIDI (.mid)")
 }
 
 enum class VideoCodecPref(val label: String, val ytDlpSortKey: String?, val ffmpegRecodeCodec: String?) {
@@ -86,7 +126,8 @@ enum class AudioCodecPref(val label: String, val ytDlpSortKey: String?, val audi
     MP3("MP3", "acodec:mp3", "mp3"),
     FLAC("FLAC (Lossless)", "acodec:flac", "flac"),
     VORBIS("Vorbis", "acodec:vorbis", "vorbis"),
-    WAV("WAV (PCM)", "acodec:wav", "wav")
+    WAV("WAV (PCM)", "acodec:wav", "wav"),
+    MIDI("MIDI (SMF)", null, "mid")
 }
 
 enum class ResolutionPref(val label: String, val maxHeight: Int?) {
@@ -153,6 +194,7 @@ data class FormatOption(
                 lower.contains("vorbis") -> "Vorbis"
                 lower.contains("mp3") -> "MP3"
                 lower.contains("flac") -> "FLAC"
+                lower.contains("mid") -> "MIDI"
                 else -> raw.substringBefore('.').uppercase()
             }
         }
@@ -170,11 +212,32 @@ data class AnalyzedMedia(
     val formats: List<FormatOption>
 )
 
+enum class RenderComputeMode {
+    AUTO,
+    CPU,
+    GPU,
+    HYBRID
+}
+
+enum class GpuVendor(val displayName: String) {
+    ADRENO("Qualcomm Adreno"),
+    MALI("ARM Mali"),
+    POWERVR("PowerVR"),
+    OTHER("Hardware GPU"),
+    SOFTWARE("CPU Software")
+}
+
 enum class MemoryPressureLevel(val label: String) {
     OPTIMAL("Optimal"),
     MODERATE("Moderate"),
     HIGH("High Load"),
     CRITICAL("Critical — Throttled")
+}
+
+fun computeDeviceMaxWorkers(cpuCores: Int, totalRamMb: Long): Int {
+    val ramBound = (totalRamMb / 600L).toInt().coerceAtLeast(2)
+    val cpuBound = cpuCores.coerceAtLeast(2)
+    return minOf(cpuBound, ramBound).coerceIn(2, 16)
 }
 
 data class MemoryTelemetry(
@@ -185,7 +248,21 @@ data class MemoryTelemetry(
     val isSystemLowMemory: Boolean = false,
     val pressureLevel: MemoryPressureLevel = MemoryPressureLevel.OPTIMAL,
     val effectiveConcurrency: Int = 2,
-    val safeQueueHeadroom: Int = 100
+    val safeQueueHeadroom: Int = 100,
+    val cpuCores: Int = Runtime.getRuntime().availableProcessors().coerceAtLeast(1),
+    val cpuLoadPercent: Int = 12,
+    val cpuPressure: MemoryPressureLevel = MemoryPressureLevel.OPTIMAL,
+    val gpuName: String = "Hardware GPU / MediaCodec",
+    val gpuVendor: GpuVendor = GpuVendor.OTHER,
+    val gpuClockMhz: Int = 0,
+    val gpuProfileHint: String = "Adaptive HW Codec",
+    val hasHardwareGpu: Boolean = true,
+    val gpuLoadPercent: Int = 8,
+    val gpuPressure: MemoryPressureLevel = MemoryPressureLevel.OPTIMAL,
+    val thermalStatusLabel: String = "Normal",
+    val deviceMaxWorkers: Int = 4,
+    val recommendedFfmpegThreads: Int = 2,
+    val activeRenderTarget: RenderComputeMode = RenderComputeMode.HYBRID
 )
 
 data class DownloadRequestSpec(
@@ -202,7 +279,12 @@ data class DownloadRequestSpec(
     val resolution: ResolutionPref = ResolutionPref.BEST,
     val customFormatId: String? = null,
     val isLiveStream: Boolean = false,
-    val useAria2c: Boolean = false
+    val useAria2c: Boolean = false,
+    val postProcessMode: AudioPostProcessMode = AudioPostProcessMode.NONE,
+    val vocalCutStrength: Float = 0.92f,
+    val preserveBass: Boolean = true,
+    val midiInstrumentName: String = "PIANO",
+    val midiSensitivity: Float = 0.65f
 )
 
 data class EnqueueResult(

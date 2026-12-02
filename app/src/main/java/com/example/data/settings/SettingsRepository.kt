@@ -1,5 +1,6 @@
 package com.example.data.settings
 
+import android.app.ActivityManager
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -12,9 +13,11 @@ import com.example.data.model.AppLanguage
 import com.example.data.model.AudioCodecPref
 import com.example.data.model.AudioContainer
 import com.example.data.model.DownloadMode
+import com.example.data.model.RenderComputeMode
 import com.example.data.model.ResolutionPref
 import com.example.data.model.VideoCodecPref
 import com.example.data.model.VideoContainer
+import com.example.data.model.computeDeviceMaxWorkers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -23,6 +26,9 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
 data class EngineSettings(
     val maxConcurrentDownloads: Int = 2,
     val memoryGuardEnabled: Boolean = true,
+    val cpuGuardEnabled: Boolean = true,
+    val gpuGuardEnabled: Boolean = true,
+    val renderComputeMode: RenderComputeMode = RenderComputeMode.AUTO,
     val maxQueueCapacity: Int = 100,
     val defaultMode: DownloadMode = DownloadMode.VIDEO_AUDIO,
     val defaultVideoContainer: VideoContainer = VideoContainer.AUTO,
@@ -40,6 +46,9 @@ class SettingsRepository(private val context: Context) {
     private object Keys {
         val MAX_CONCURRENT = intPreferencesKey("max_concurrent")
         val MEMORY_GUARD = booleanPreferencesKey("memory_guard")
+        val CPU_GUARD = booleanPreferencesKey("cpu_guard")
+        val GPU_GUARD = booleanPreferencesKey("gpu_guard")
+        val RENDER_COMPUTE_MODE = stringPreferencesKey("render_compute_mode")
         val MAX_QUEUE = intPreferencesKey("max_queue_capacity")
         val DEFAULT_MODE = stringPreferencesKey("default_mode")
         val DEFAULT_VIDEO_CONTAINER = stringPreferencesKey("default_video_container")
@@ -53,10 +62,26 @@ class SettingsRepository(private val context: Context) {
         val APP_LANGUAGE = stringPreferencesKey("app_language")
     }
 
+    val deviceMaxWorkers: Int by lazy {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        val totalRamMb = (info.totalMem / (1024L * 1024L)).coerceAtLeast(512L)
+        val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        computeDeviceMaxWorkers(cores, totalRamMb)
+    }
+
+    private val defaultWorkersForDevice: Int
+        get() = (deviceMaxWorkers / 2).coerceIn(2, 4)
+
     val settingsFlow: Flow<EngineSettings> = context.settingsDataStore.data.map { prefs ->
         EngineSettings(
-            maxConcurrentDownloads = (prefs[Keys.MAX_CONCURRENT] ?: 2).coerceIn(1, 3),
+            maxConcurrentDownloads = (prefs[Keys.MAX_CONCURRENT] ?: defaultWorkersForDevice)
+                .coerceIn(1, deviceMaxWorkers),
             memoryGuardEnabled = prefs[Keys.MEMORY_GUARD] ?: true,
+            cpuGuardEnabled = prefs[Keys.CPU_GUARD] ?: true,
+            gpuGuardEnabled = prefs[Keys.GPU_GUARD] ?: true,
+            renderComputeMode = enumOrDefault(prefs[Keys.RENDER_COMPUTE_MODE], RenderComputeMode.AUTO),
             maxQueueCapacity = (prefs[Keys.MAX_QUEUE] ?: 100).coerceIn(10, 100),
             defaultMode = enumOrDefault(prefs[Keys.DEFAULT_MODE], DownloadMode.VIDEO_AUDIO),
             defaultVideoContainer = enumOrDefault(prefs[Keys.DEFAULT_VIDEO_CONTAINER], VideoContainer.AUTO),
@@ -72,11 +97,23 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setMaxConcurrentDownloads(value: Int) {
-        context.settingsDataStore.edit { it[Keys.MAX_CONCURRENT] = value.coerceIn(1, 3) }
+        context.settingsDataStore.edit { it[Keys.MAX_CONCURRENT] = value.coerceIn(1, deviceMaxWorkers) }
     }
 
     suspend fun setMemoryGuardEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.MEMORY_GUARD] = enabled }
+    }
+
+    suspend fun setCpuGuardEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.CPU_GUARD] = enabled }
+    }
+
+    suspend fun setGpuGuardEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.GPU_GUARD] = enabled }
+    }
+
+    suspend fun setRenderComputeMode(mode: RenderComputeMode) {
+        context.settingsDataStore.edit { it[Keys.RENDER_COMPUTE_MODE] = mode.name }
     }
 
     suspend fun setMaxQueueCapacity(value: Int) {

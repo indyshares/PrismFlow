@@ -12,15 +12,18 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Badge
@@ -46,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -57,8 +61,10 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import com.example.R
 import com.example.data.db.DownloadEntity
+import com.example.data.model.MemoryPressureLevel
 import com.example.ui.FluxViewModel
 import com.example.ui.LocalAppResources
 import com.example.ui.components.LiquidAmbientBackdrop
@@ -68,9 +74,12 @@ import com.example.ui.components.MediaPlayerDialog
 import com.example.ui.components.isAudioDownload
 import com.example.ui.lStr
 import com.example.ui.screens.CaptureScreen
+import com.example.ui.screens.DjMixScreen
 import com.example.ui.screens.EngineScreen
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.QueueScreen
+import com.example.ui.screens.StudioEditorScreen
+import com.example.ui.screens.StudioScreen
 import com.example.ui.theme.FluxDlTheme
 import com.example.ui.theme.LocalLiquidExtras
 import com.example.ui.withAppLanguage
@@ -80,7 +89,10 @@ import java.io.File
 @Serializable object CaptureRoute
 @Serializable object QueueRoute
 @Serializable object LibraryRoute
+@Serializable object StudioRoute
 @Serializable object EngineRoute
+@Serializable object DjMixRoute
+@Serializable data class StudioEditorRoute(val openInCutter: Boolean = false)
 
 private data class NavTab(
     val route: Any,
@@ -102,11 +114,18 @@ fun FluxApp(viewModel: FluxViewModel) {
     val engineInitState by viewModel.engineInitState.collectAsStateWithLifecycle()
     val memoryTelemetry by viewModel.memoryTelemetry.collectAsStateWithLifecycle()
     val captureConfig by viewModel.captureConfig.collectAsStateWithLifecycle()
+    val grabSubMode by viewModel.grabSubMode.collectAsStateWithLifecycle()
+    val onlineSearch by viewModel.onlineSearch.collectAsStateWithLifecycle()
     val analysisState by viewModel.analysisState.collectAsStateWithLifecycle()
     val queueItems by viewModel.queueItems.collectAsStateWithLifecycle()
     val completedItems by viewModel.completedItems.collectAsStateWithLifecycle()
+    val libraryFolders by viewModel.libraryFolders.collectAsStateWithLifecycle()
+    val libraryViewMode by viewModel.libraryViewMode.collectAsStateWithLifecycle()
+    val librarySortField by viewModel.librarySortField.collectAsStateWithLifecycle()
     val playingItem by viewModel.playingItem.collectAsStateWithLifecycle()
     val isExpandingPlaylist by viewModel.isExpandingPlaylist.collectAsStateWithLifecycle()
+    val queueViewMode by viewModel.queueViewMode.collectAsStateWithLifecycle()
+    val studioEditorState by viewModel.studioEditor.collectAsStateWithLifecycle()
 
     val activeQueueCount = viewModel.getActiveQueueCount(queueItems)
     val runningCount = viewModel.getRunningCount(queueItems)
@@ -163,6 +182,7 @@ fun FluxApp(viewModel: FluxViewModel) {
             "opus" -> "audio/opus"
             "ogg" -> "audio/ogg"
             "wav" -> "audio/wav"
+            "mid", "midi" -> "audio/midi"
             else -> if (isAudioDownload(item)) "audio/*" else "video/*"
         }
     }
@@ -176,6 +196,24 @@ fun FluxApp(viewModel: FluxViewModel) {
         }
         runCatching {
             baseContext.startActivity(Intent.createChooser(intent, item.title))
+        }
+    }
+
+    fun shareMediaItems(items: List<DownloadEntity>) {
+        if (items.isEmpty()) return
+        if (items.size == 1) {
+            shareMediaItem(items.first())
+            return
+        }
+        val uris = ArrayList<Uri>(items.mapNotNull(::resolveContentUri))
+        if (uris.isEmpty()) return
+        val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "*/*"
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching {
+            baseContext.startActivity(Intent.createChooser(intent, localizedContext.getString(R.string.player_share)))
         }
     }
 
@@ -201,12 +239,16 @@ fun FluxApp(viewModel: FluxViewModel) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
+    val isDjRoute = currentDestination?.hasRoute(DjMixRoute::class) == true
+    val isStudioEditorRoute = currentDestination?.hasRoute(StudioEditorRoute::class) == true
+    val isFullScreenStudio = isDjRoute || isStudioEditorRoute
 
     val tabs = remember {
         listOf(
             NavTab(CaptureRoute, R.string.nav_capture, Icons.Rounded.Link, Icons.Outlined.Link, "tab_capture"),
             NavTab(QueueRoute, R.string.nav_queue, Icons.Rounded.Download, Icons.Outlined.Download, "tab_queue"),
             NavTab(LibraryRoute, R.string.nav_library, Icons.Rounded.Folder, Icons.Outlined.Folder, "tab_library"),
+            NavTab(StudioRoute, R.string.nav_studio, Icons.Rounded.GraphicEq, Icons.Outlined.GraphicEq, "tab_studio"),
             NavTab(EngineRoute, R.string.nav_engine, Icons.Rounded.Tune, Icons.Outlined.Tune, "tab_engine")
         )
     }
@@ -225,36 +267,44 @@ fun FluxApp(viewModel: FluxViewModel) {
         }
     }
 
+    val reduceGpuLoad = settings.gpuGuardEnabled &&
+        (memoryTelemetry.gpuPressure >= MemoryPressureLevel.HIGH || isFullScreenStudio)
+
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+
     CompositionLocalProvider(LocalAppResources provides localizedContext.resources) {
         FluxDlTheme(darkTheme = settings.darkMode) {
             val extras = LocalLiquidExtras.current
-            LiquidAmbientBackdrop {
+            LiquidAmbientBackdrop(reduceGpuLoad = reduceGpuLoad) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val useNavRail = maxWidth >= 600.dp
 
                     Box(modifier = Modifier.fillMaxSize()) {
                         Scaffold(
                             containerColor = Color.Transparent,
-                            contentWindowInsets = WindowInsets.safeDrawing,
+                            contentWindowInsets = if (isFullScreenStudio) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing,
                             snackbarHost = {
                                 SnackbarHost(
                                     hostState = snackbarHostState,
-                                    modifier = Modifier.padding(bottom = if (useNavRail) 0.dp else 76.dp)
+                                    modifier = Modifier.padding(bottom = if (useNavRail || isFullScreenStudio || isImeVisible) 8.dp else 76.dp)
                                 )
                             },
                             topBar = {
-                                TopAppBar(
-                                    title = {
-                                        Text(
-                                            text = lStr(R.string.app_name),
-                                            style = MaterialTheme.typography.headlineSmall,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                if (!isFullScreenStudio && !(isImeVisible && !useNavRail)) {
+                                    TopAppBar(
+                                        title = {
+                                            Text(
+                                                text = lStr(R.string.app_name),
+                                                style = MaterialTheme.typography.headlineSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        },
+                                        colors = TopAppBarDefaults.topAppBarColors(
+                                            containerColor = Color.Transparent
                                         )
-                                    },
-                                    colors = TopAppBarDefaults.topAppBarColors(
-                                        containerColor = Color.Transparent
                                     )
-                                )
+                                }
                             }
                         ) { innerPadding ->
                             Row(
@@ -262,7 +312,7 @@ fun FluxApp(viewModel: FluxViewModel) {
                                     .fillMaxSize()
                                     .padding(innerPadding)
                             ) {
-                                if (useNavRail) {
+                                if (useNavRail && !isFullScreenStudio) {
                                     NavigationRail(
                                         containerColor = extras.glassDock
                                     ) {
@@ -296,14 +346,32 @@ fun FluxApp(viewModel: FluxViewModel) {
                                     composable<CaptureRoute> {
                                         CaptureScreen(
                                             config = captureConfig,
+                                            grabSubMode = grabSubMode,
+                                            searchState = onlineSearch,
                                             engineInitState = engineInitState,
                                             analysisState = analysisState,
-                                            memoryTelemetry = memoryTelemetry,
                                             activeQueueCount = activeQueueCount,
                                             maxQueueLimit = settings.maxQueueCapacity,
                                             runningCount = runningCount,
                                             detectedLinks = detectedLinks,
                                             isExpandingPlaylist = isExpandingPlaylist,
+                                            useNavRail = useNavRail,
+                                            onGrabSubModeChange = viewModel::setGrabSubMode,
+                                            onSearchSurfaceChange = viewModel::setSearchSurfaceMode,
+                                            onSearchPlatformSelect = viewModel::selectSearchPlatform,
+                                            onSearchQueryChange = viewModel::setSearchQuery,
+                                            onRunOnlineSearch = viewModel::runOnlineSearch,
+                                            onToggleSearchSelection = viewModel::toggleSearchResultSelection,
+                                            onUpdateBrowserPage = viewModel::updateBrowserPageState,
+                                            onUpdateActiveBrowserMedia = viewModel::updateActiveBrowserMedia,
+                                            onToggleStagedItem = viewModel::toggleStagedItem,
+                                            onRemoveStagedItem = viewModel::removeStagedItem,
+                                            onClearStagedItems = viewModel::clearSearchSelections,
+                                            onEnqueueStagedOrFallback = { fallbackUrl, fallbackTitle ->
+                                                ensureNotificationPermissionIfNeeded()
+                                                viewModel.enqueueStagedOrFallback(fallbackUrl, fallbackTitle)
+                                            },
+                                            onInspectSpecificUrl = viewModel::analyzeSpecificUrl,
                                             onUrlChange = viewModel::onUrlInputChange,
                                             onApplyPreset = viewModel::applyQuickPreset,
                                             onActivateCustomConfig = viewModel::activateCustomConfig,
@@ -313,6 +381,11 @@ fun FluxApp(viewModel: FluxViewModel) {
                                             onVideoCodecChange = viewModel::setVideoCodec,
                                             onAudioCodecChange = viewModel::setAudioCodec,
                                             onResolutionChange = viewModel::setResolution,
+                                            onPostProcessModeChange = viewModel::setPostProcessMode,
+                                            onVocalCutStrengthChange = viewModel::setVocalCutStrength,
+                                            onPreserveBassToggle = viewModel::setPreserveBass,
+                                            onMidiInstrumentChange = viewModel::setMidiInstrument,
+                                            onMidiSensitivityChange = viewModel::setMidiSensitivity,
                                             onLiveStreamToggle = viewModel::setLiveStreamMode,
                                             onAria2cToggle = viewModel::setUseAria2cOption,
                                             onAnalyzeClick = viewModel::analyzeFirstUrl,
@@ -336,6 +409,8 @@ fun FluxApp(viewModel: FluxViewModel) {
                                             activeQueueCount = activeQueueCount,
                                             maxQueueLimit = settings.maxQueueCapacity,
                                             runningCount = runningCount,
+                                            viewMode = queueViewMode,
+                                            onViewModeChange = viewModel::setQueueViewMode,
                                             onPauseItem = viewModel::pauseItem,
                                             onResumeItem = { id ->
                                                 ensureNotificationPermissionIfNeeded()
@@ -356,10 +431,69 @@ fun FluxApp(viewModel: FluxViewModel) {
                                     composable<LibraryRoute> {
                                         LibraryScreen(
                                             completedItems = completedItems,
+                                            folders = libraryFolders,
+                                            viewMode = libraryViewMode,
+                                            sortField = librarySortField,
+                                            onViewModeChange = viewModel::setLibraryViewMode,
+                                            onSortFieldChange = viewModel::setLibrarySortField,
                                             onPlayItem = viewModel::openPlayer,
-                                            onShareItem = ::shareMediaItem,
-                                            onDeleteItem = viewModel::cancelItem,
-                                            onClearAll = viewModel::clearCompleted
+                                            onShareItems = ::shareMediaItems,
+                                            onDeleteItems = viewModel::deleteLibraryItems,
+                                            onRenameItem = viewModel::renameLibraryItem,
+                                            onCreateFolder = viewModel::createLibraryFolder,
+                                            onRenameFolder = viewModel::renameLibraryFolder,
+                                            onDeleteFolder = viewModel::deleteLibraryFolder,
+                                            onMoveItemsToFolder = viewModel::moveLibraryItemsToFolder,
+                                            onUpdateItemPosition = viewModel::updateLibraryItemPosition,
+                                            onUpdateFolderPosition = viewModel::updateLibraryFolderPosition,
+                                            onTidyPositions = viewModel::tidyLibraryPositions,
+                                            onSendToAudioLab = { entity ->
+                                                viewModel.loadLibraryItemIntoEditor(entity, openInCutter = false)
+                                                navController.navigate(StudioEditorRoute(openInCutter = false)) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
+                                            onOpenInBatchCutter = { entity ->
+                                                viewModel.loadLibraryItemIntoEditor(entity, openInCutter = true)
+                                                navController.navigate(StudioEditorRoute(openInCutter = true)) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
+                                            onLoadToDjDeck = { deckId, entity ->
+                                                viewModel.loadLibraryTrackToDj(deckId, entity)
+                                                navController.navigate(DjMixRoute) {
+                                                    launchSingleTop = true
+                                                }
+                                            }
+                                        )
+                                    }
+
+                                    composable<StudioRoute> {
+                                        StudioScreen(
+                                            djMixerEngine = viewModel.djMixerEngine,
+                                            completedItems = completedItems,
+                                            onOpenDjMode = {
+                                                navController.navigate(DjMixRoute) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
+                                            onOpenEditor = { openInCutter ->
+                                                navController.navigate(StudioEditorRoute(openInCutter = openInCutter)) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
+                                            onOpenLibraryItemInEditor = { entity, openInCutter ->
+                                                viewModel.loadLibraryItemIntoEditor(entity, openInCutter = openInCutter)
+                                                navController.navigate(StudioEditorRoute(openInCutter = openInCutter)) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
+                                            onOpenLocalUriInEditor = { uri, openInCutter ->
+                                                viewModel.loadLocalUriIntoEditor(uri, openInCutter = openInCutter)
+                                                navController.navigate(StudioEditorRoute(openInCutter = openInCutter)) {
+                                                    launchSingleTop = true
+                                                }
+                                            }
                                         )
                                     }
 
@@ -367,22 +501,63 @@ fun FluxApp(viewModel: FluxViewModel) {
                                         EngineScreen(
                                             settings = settings,
                                             memoryTelemetry = memoryTelemetry,
-                                            activeQueueCount = activeQueueCount,
-                                            runningCount = runningCount,
                                             onLanguageChange = viewModel::setAppLanguage,
                                             onMaxConcurrentChange = viewModel::setMaxConcurrentDownloads,
                                             onMemoryGuardToggle = viewModel::setMemoryGuardEnabled,
+                                            onCpuGuardToggle = viewModel::setCpuGuardEnabled,
+                                            onGpuGuardToggle = viewModel::setGpuGuardEnabled,
+                                            onRenderModeChange = viewModel::setRenderComputeMode,
                                             onMaxQueueCapacityChange = viewModel::setMaxQueueCapacity,
                                             onAria2cToggle = viewModel::setDefaultUseAria2c,
                                             onLiveFromStartToggle = viewModel::setLiveFromStart,
                                             onDarkModeToggle = viewModel::setDarkMode
                                         )
                                     }
+
+                                    composable<DjMixRoute> {
+                                        DjMixScreen(
+                                            djMixerEngine = viewModel.djMixerEngine,
+                                            completedItems = completedItems,
+                                            onLoadLibraryTrack = viewModel::loadLibraryTrackToDj,
+                                            onLoadLocalUri = viewModel::loadLocalUriToDj,
+                                            onExitDjMode = { navController.popBackStack() }
+                                        )
+                                    }
+
+                                    composable<StudioEditorRoute> { backStack ->
+                                        val isCutter = backStack.toRoute<StudioEditorRoute>().openInCutter
+                                        StudioEditorScreen(
+                                            state = studioEditorState,
+                                            completedItems = completedItems,
+                                            initialCutterMode = isCutter,
+                                            onSelectTab = viewModel::setStudioEditorTab,
+                                            onLoadLibraryItem = viewModel::loadLibraryItemIntoEditor,
+                                            onLoadLocalUri = viewModel::loadLocalUriIntoEditor,
+                                            onSelectClip = viewModel::selectTimelineClip,
+                                            onUndoTimeline = viewModel::undoTimelineEdit,
+                                            onSplitAtPlayhead = viewModel::splitSelectedOrPlayheadClip,
+                                            onDeleteSelectedClip = viewModel::deleteSelectedTimelineClip,
+                                            onUpdateSelectedClip = viewModel::updateSelectedClip,
+                                            onAspectRatioChange = viewModel::setEditorAspectRatio,
+                                            onOutputFormatChange = viewModel::setEditorOutputFormat,
+                                            onRunVocalCut = viewModel::runSelectedClipVocalCut,
+                                            onExportTimeline = viewModel::exportTimelineProject,
+                                            onAddCutterSplit = viewModel::addCutterSplitAtPlayhead,
+                                            onAutoDetectSilence = viewModel::autoDetectCutterSilenceSplits,
+                                            onSplitEqualParts = viewModel::splitCutterEqualParts,
+                                            onUpdateCutterSegment = viewModel::updateCutterSegment,
+                                            onDeleteCutterSegment = viewModel::deleteCutterSegment,
+                                            onCutterFolderNameChange = viewModel::setCutterFolderName,
+                                            onCutterOutputFormatChange = viewModel::setCutterOutputFormat,
+                                            onExportCutterBatch = viewModel::exportCutterBatch,
+                                            onExit = { navController.popBackStack() }
+                                        )
+                                    }
                                 }
                             }
                         }
 
-                        if (!useNavRail) {
+                        if (!useNavRail && !isFullScreenStudio && !isImeVisible) {
                             val navItems = tabs.map { tab ->
                                 LiquidNavItem(
                                     label = lStr(tab.labelRes),

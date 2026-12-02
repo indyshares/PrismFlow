@@ -66,30 +66,39 @@ import com.example.ui.theme.LocalLiquidExtras
 @Composable
 fun LiquidAmbientBackdrop(
     modifier: Modifier = Modifier,
+    reduceGpuLoad: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val extras = LocalLiquidExtras.current
     val bgColor = MaterialTheme.colorScheme.background
     val transition = rememberInfiniteTransition(label = "liquid_ambient")
 
-    val driftA by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 12000, easing = EaseInOutSine),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "drift_a"
-    )
-    val driftB by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 15500, easing = EaseInOutSine),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "drift_b"
-    )
+    val driftA by if (reduceGpuLoad) {
+        remember { androidx.compose.runtime.mutableFloatStateOf(0.25f) }
+    } else {
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 12000, easing = EaseInOutSine),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "drift_a"
+        )
+    }
+    val driftB by if (reduceGpuLoad) {
+        remember { androidx.compose.runtime.mutableFloatStateOf(0.55f) }
+    } else {
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 15500, easing = EaseInOutSine),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "drift_b"
+        )
+    }
 
     Box(
         modifier = modifier
@@ -127,19 +136,21 @@ fun LiquidAmbientBackdrop(
                     center = centerB
                 )
 
-                val centerC = Offset(
-                    x = w * (0.35f + 0.22f * driftB),
-                    y = h * (0.86f - 0.08f * driftA)
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(extras.ambientBlobC, Color.Transparent),
-                        center = centerC,
-                        radius = w * 0.65f
-                    ),
-                    radius = w * 0.65f,
-                    center = centerC
-                )
+                if (!reduceGpuLoad) {
+                    val centerC = Offset(
+                        x = w * (0.35f + 0.22f * driftB),
+                        y = h * (0.86f - 0.08f * driftA)
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(extras.ambientBlobC, Color.Transparent),
+                            center = centerC,
+                            radius = w * 0.65f
+                        ),
+                        radius = w * 0.65f,
+                        center = centerC
+                    )
+                }
             }
     ) {
         content()

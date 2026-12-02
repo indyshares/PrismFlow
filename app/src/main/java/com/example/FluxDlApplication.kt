@@ -3,6 +3,7 @@ package com.example
 import android.app.Application
 import com.example.data.db.FluxDatabase
 import com.example.data.settings.SettingsRepository
+import com.example.engine.DjMixerEngine
 import com.example.engine.DownloadQueueManager
 import com.example.engine.MediaExtractorEngine
 import com.example.engine.MediaStoreExporter
@@ -27,7 +28,13 @@ class FluxDlApplication : Application() {
     lateinit var extractorEngine: MediaExtractorEngine
         private set
 
+    lateinit var exporter: MediaStoreExporter
+        private set
+
     lateinit var queueManager: DownloadQueueManager
+        private set
+
+    lateinit var djMixerEngine: DjMixerEngine
         private set
 
     override fun onCreate() {
@@ -36,7 +43,8 @@ class FluxDlApplication : Application() {
         settingsRepository = SettingsRepository(this)
         memoryMonitor = MemoryMonitor(this)
         extractorEngine = MediaExtractorEngine(this)
-        val exporter = MediaStoreExporter(this)
+        exporter = MediaStoreExporter(this)
+        djMixerEngine = DjMixerEngine(this)
 
         queueManager = DownloadQueueManager(
             context = this,
@@ -47,7 +55,6 @@ class FluxDlApplication : Application() {
             exporter = exporter
         )
 
-        // Warm up yt-dlp, FFmpeg, and aria2c binaries off the main thread at startup
         appScope.launch {
             extractorEngine.ensureInitialized()
         }
