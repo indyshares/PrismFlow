@@ -19,6 +19,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jtransforms.fft.FloatFFT_1D
+import java.io.BufferedInputStream
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.util.Locale
@@ -26,7 +27,9 @@ import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -47,13 +50,27 @@ data class StemSeparationResult(
 data class InteractiveStemsSession(
     val sourceTitle: String,
     val sampleRate: Int,
-    val instrLeft: ShortArray,
-    val instrRight: ShortArray,
-    val vocalLeft: ShortArray,
-    val vocalRight: ShortArray
+    val instrWavFile: File,
+    val vocalWavFile: File,
+    val instrDataOffset: Long,
+    val vocalDataOffset: Long,
+    val frameCount: Int,
+    val sessionDir: File? = null
 ) {
-    val frameCount: Int get() = minOf(instrLeft.size, instrRight.size, vocalLeft.size, vocalRight.size)
     val durationMs: Long get() = ((frameCount.toDouble() / sampleRate.toDouble()) * 1000.0).toLong().coerceAtLeast(0L)
+
+    fun isValid(): Boolean = frameCount > 0 && instrWavFile.exists() && vocalWavFile.exists()
+
+    fun releaseFiles() {
+        runCatching {
+            if (sessionDir != null) {
+                sessionDir.deleteRecursively()
+            } else {
+                instrWavFile.delete()
+                vocalWavFile.delete()
+            }
+        }
+    }
 }
 
 enum class MidiInstrumentPreset(val label: String, val programNumber: Int) {
@@ -157,31 +174,19 @@ object OpenSourceAudioProcessor {
                     uniqueOutFile(outputDir, "${baseName} ($tag).wav")
                 } else null
 
-                onProgress(0.35f, "Running JTransforms HPSS + Spectral Wiener separation…")
-                val (leftIn, rightIn) = readStereoWavFrames(decodedWav)
-                val (instrPair, vocalPair) = processStftStemsPcm(
-                    leftIn = leftIn,
-                    rightIn = rightIn,
+                onProgress(0.35f, "Running streaming JTransforms HPSS + Spectral Wiener separation…")
+                streamStftStemsFromWav(
+                    srcWav = decodedWav,
+                    instrOutWav = instrOut,
+                    vocalOutWav = vocalOut,
+                    mixOutWav = mixOut,
                     vocalStrength = vocalSuppressionStrength.coerceIn(0.4f, 1.0f),
                     preserveBass = preserveBass,
+                    stemBalance = stemBalance,
                     onProgress = { p ->
-                        onProgress(0.35f + p * 0.57f, "Separating stems… ${(p * 100).toInt()}%")
+                        onProgress(0.35f + p * 0.63f, "Separating stems… ${(p * 100).toInt()}%")
                     }
                 )
-
-                onProgress(0.93f, "Writing high-precision stems…")
-                instrOut?.let { writeStereoWavFromFloats(instrPair.first, instrPair.second, it) }
-                vocalOut?.let { writeStereoWavFromFloats(vocalPair.first, vocalPair.second, it) }
-                mixOut?.let { dest ->
-                    val (mixL, mixR) = mixStemsWithBalance(
-                        instrL = instrPair.first,
-                        instrR = instrPair.second,
-                        vocalL = vocalPair.first,
-                        vocalR = vocalPair.second,
-                        balance = stemBalance
-                    )
-                    writeStereoWavFromFloats(mixL, mixR, dest)
-                }
 
                 onProgress(1.0f, "Stem separation ready")
                 StemSeparationResult(
@@ -203,45 +208,51 @@ object OpenSourceAudioProcessor {
         preserveBass: Boolean = true,
         onProgress: (Float, String) -> Unit = { _, _ -> }
     ): Result<InteractiveStemsSession> = withContext(Dispatchers.IO) {
-        runCatching {
+        val sessionDir = File(context.cacheDir, "prism_live_session_${System.currentTimeMillis()}").apply { mkdirs() }
+        val result = runCatching {
             val decodedWav = File.createTempFile("prism_live_stems_", ".wav", context.cacheDir)
             try {
                 onProgress(0.05f, "Decoding audio stream…")
                 decodeMediaToStereoWav(context, inputPathOrUri, decodedWav) { p ->
                     onProgress(0.05f + p * 0.30f, "Decoding PCM… ${(p * 100).toInt()}%")
                 }
-                val (leftIn, rightIn) = readStereoWavFrames(decodedWav)
-                onProgress(0.36f, "Analyzing Vocal + Instrumental stems (JTransforms HPSS)…")
-                val (instrPair, vocalPair) = processStftStemsPcm(
-                    leftIn = leftIn,
-                    rightIn = rightIn,
+                val instrWav = File(sessionDir, "instr.wav")
+                val vocalWav = File(sessionDir, "vocal.wav")
+                onProgress(0.36f, "Analyzing Vocal + Instrumental stems (streaming JTransforms HPSS)…")
+                val totalFrames = streamStftStemsFromWav(
+                    srcWav = decodedWav,
+                    instrOutWav = instrWav,
+                    vocalOutWav = vocalWav,
+                    mixOutWav = null,
                     vocalStrength = vocalSuppressionStrength.coerceIn(0.4f, 1.0f),
                     preserveBass = preserveBass,
                     onProgress = { p ->
                         onProgress(0.36f + p * 0.62f, "Separating stems… ${(p * 100).toInt()}%")
                     }
                 )
-                val len = minOf(
-                    instrPair.first.size, instrPair.second.size,
-                    vocalPair.first.size, vocalPair.second.size
-                )
-                val iL = ShortArray(len) { idx -> (instrPair.first[idx] * 32767f).roundToInt().coerceIn(-32768, 32767).toShort() }
-                val iR = ShortArray(len) { idx -> (instrPair.second[idx] * 32767f).roundToInt().coerceIn(-32768, 32767).toShort() }
-                val vL = ShortArray(len) { idx -> (vocalPair.first[idx] * 32767f).roundToInt().coerceIn(-32768, 32767).toShort() }
-                val vR = ShortArray(len) { idx -> (vocalPair.second[idx] * 32767f).roundToInt().coerceIn(-32768, 32767).toShort() }
+                val instrInfo = parseWavDataInfo(instrWav)
+                val vocalInfo = parseWavDataInfo(vocalWav)
+                val safeFrames = minOf(totalFrames, instrInfo.frameCount, vocalInfo.frameCount)
+                check(safeFrames > 0) { "No decodable audio frames for interactive stems" }
                 onProgress(1.0f, "Interactive stem mixer ready")
                 InteractiveStemsSession(
                     sourceTitle = sourceTitle,
-                    sampleRate = SAMPLE_RATE,
-                    instrLeft = iL,
-                    instrRight = iR,
-                    vocalLeft = vL,
-                    vocalRight = vR
+                    sampleRate = instrInfo.sampleRate,
+                    instrWavFile = instrWav,
+                    vocalWavFile = vocalWav,
+                    instrDataOffset = instrInfo.dataOffset,
+                    vocalDataOffset = vocalInfo.dataOffset,
+                    frameCount = safeFrames,
+                    sessionDir = sessionDir
                 )
             } finally {
                 runCatching { decodedWav.delete() }
             }
         }
+        if (result.isFailure) {
+            runCatching { sessionDir.deleteRecursively() }
+        }
+        result
     }
 
     suspend fun exportInteractiveSessionMix(
@@ -251,31 +262,51 @@ object OpenSourceAudioProcessor {
         balance: Float
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
+            check(session.isValid()) { "Stem session files unavailable" }
             if (!outputDir.exists()) outputDir.mkdirs()
             val outFile = uniqueOutFile(outputDir, "$fileNameBase.wav")
             val len = session.frameCount
             val (vocalGain, musicGain) = computeStemGains(balance)
-            BufferedOutputStream(FileOutputStream(outFile), 64 * 1024).use { out ->
-                out.write(ByteArray(44))
-                val buf = ByteBuffer.allocate(4096 * 4).order(ByteOrder.LITTLE_ENDIAN)
-                for (i in 0 until len) {
-                    val mixL = session.instrLeft[i] * musicGain + session.vocalLeft[i] * vocalGain
-                    val mixR = session.instrRight[i] * musicGain + session.vocalRight[i] * vocalGain
-                    val sL = softClipSample(mixL / 32768f) * 32767f
-                    val sR = softClipSample(mixR / 32768f) * 32767f
-                    buf.putShort(sL.roundToInt().coerceIn(-32768, 32767).toShort())
-                    buf.putShort(sR.roundToInt().coerceIn(-32768, 32767).toShort())
-                    if (!buf.hasRemaining()) {
-                        out.write(buf.array(), 0, buf.position())
-                        buf.clear()
+            val chunkFrames = 4096
+            val chunkBytes = chunkFrames * 4
+            val instrBufBytes = ByteArray(chunkBytes)
+            val vocalBufBytes = ByteArray(chunkBytes)
+            var writtenFrames = 0
+
+            RandomAccessFile(session.instrWavFile, "r").use { instrRaf ->
+                RandomAccessFile(session.vocalWavFile, "r").use { vocalRaf ->
+                    instrRaf.seek(session.instrDataOffset)
+                    vocalRaf.seek(session.vocalDataOffset)
+                    BufferedOutputStream(FileOutputStream(outFile), 64 * 1024).use { out ->
+                        out.write(ByteArray(44))
+                        val outBuf = ByteBuffer.allocate(chunkBytes).order(ByteOrder.LITTLE_ENDIAN)
+                        while (writtenFrames < len) {
+                            val framesNow = minOf(chunkFrames, len - writtenFrames)
+                            val bytesNeeded = framesNow * 4
+                            val readI = readFullyUpTo(instrRaf, instrBufBytes, bytesNeeded)
+                            val readV = readFullyUpTo(vocalRaf, vocalBufBytes, bytesNeeded)
+                            val usable = minOf(readI, readV) / 4
+                            if (usable <= 0) break
+
+                            val sbI = ByteBuffer.wrap(instrBufBytes, 0, usable * 4).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                            val sbV = ByteBuffer.wrap(vocalBufBytes, 0, usable * 4).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                            outBuf.clear()
+                            for (i in 0 until usable) {
+                                val mixL = sbI.get() * musicGain + sbV.get() * vocalGain
+                                val mixR = sbI.get() * musicGain + sbV.get() * vocalGain
+                                val sL = softClipSample(mixL / 32768f) * 32767f
+                                val sR = softClipSample(mixR / 32768f) * 32767f
+                                outBuf.putShort(sL.roundToInt().coerceIn(-32768, 32767).toShort())
+                                outBuf.putShort(sR.roundToInt().coerceIn(-32768, 32767).toShort())
+                            }
+                            out.write(outBuf.array(), 0, outBuf.position())
+                            writtenFrames += usable
+                        }
+                        out.flush()
                     }
                 }
-                if (buf.position() > 0) {
-                    out.write(buf.array(), 0, buf.position())
-                }
-                out.flush()
             }
-            patchWavHeader(outFile, len * 4L)
+            patchWavHeader(outFile, writtenFrames.toLong() * 4L)
             outFile
         }
     }
@@ -565,75 +596,105 @@ object OpenSourceAudioProcessor {
         patchWavHeader(destWav, outFrames * 4L)
     }
 
-    private fun readStereoWavFrames(wavFile: File): Pair<FloatArray, FloatArray> =
-        readWavStereoFramesStreaming(wavFile)
+    internal data class WavDataInfo(
+        val dataOffset: Long,
+        val dataBytes: Long,
+        val frameCount: Int,
+        val channels: Int = 2,
+        val sampleRate: Int = SAMPLE_RATE
+    )
+
+    internal fun parseWavDataInfo(wavFile: File): WavDataInfo {
+        if (!wavFile.exists() || wavFile.length() <= 44L) return WavDataInfo(44L, 0L, 0)
+        RandomAccessFile(wavFile, "r").use { raf ->
+            val fileLen = raf.length()
+            var dataOffset = 44L
+            var dataBytes = (fileLen - 44L).coerceAtLeast(0L)
+            var channels = 2
+            var sr = SAMPLE_RATE
+
+            val hdr = ByteArray(12)
+            raf.seek(0L)
+            raf.readFully(hdr)
+            val riff = String(hdr, 0, 4, Charsets.US_ASCII)
+            val wave = String(hdr, 8, 4, Charsets.US_ASCII)
+            if (riff == "RIFF" && wave == "WAVE") {
+                var pos = 12L
+                val chunkHdr = ByteArray(8)
+                while (pos + 8L <= fileLen) {
+                    raf.seek(pos)
+                    raf.readFully(chunkHdr)
+                    val id = String(chunkHdr, 0, 4, Charsets.US_ASCII)
+                    val chunkSize = ByteBuffer.wrap(chunkHdr, 4, 4)
+                        .order(ByteOrder.LITTLE_ENDIAN)
+                        .int.toLong() and 0xFFFFFFFFL
+                    if (id == "fmt " && chunkSize >= 16L && pos + 8L + 16L <= fileLen) {
+                        val fmt = ByteArray(16)
+                        raf.readFully(fmt)
+                        val fb = ByteBuffer.wrap(fmt).order(ByteOrder.LITTLE_ENDIAN)
+                        fb.short // audioFormat
+                        channels = fb.short.toInt().coerceIn(1, 8)
+                        sr = fb.int.coerceIn(8000, 192000)
+                    } else if (id == "data") {
+                        dataOffset = pos + 8L
+                        dataBytes = minOf(chunkSize, (fileLen - dataOffset).coerceAtLeast(0L))
+                        break
+                    }
+                    val nextPos = pos + 8L + chunkSize + (chunkSize and 1L)
+                    if (nextPos <= pos) break
+                    pos = nextPos
+                }
+            }
+            val bytesPerFrame = channels * 2
+            val frameCount = (dataBytes / bytesPerFrame.toLong()).toInt().coerceAtLeast(0)
+            return WavDataInfo(dataOffset, dataBytes, frameCount, channels, sr)
+        }
+    }
+
+    internal fun readFullyUpTo(raf: RandomAccessFile, buf: ByteArray, targetBytes: Int): Int {
+        var readTotal = 0
+        while (readTotal < targetBytes) {
+            val r = raf.read(buf, readTotal, targetBytes - readTotal)
+            if (r <= 0) break
+            readTotal += r
+        }
+        return readTotal
+    }
 
     /**
      * Streams a 16-bit stereo WAV into FloatArrays using a small I/O buffer (no duplicate full-file ByteArray)
      * and scans WAV RIFF chunks so both AOSP and FFmpeg WAV outputs (with optional LIST/INFO chunks) parse accurately.
      */
     fun readWavStereoFramesStreaming(wavFile: File): Pair<FloatArray, FloatArray> {
-        if (!wavFile.exists() || wavFile.length() <= 44L) return FloatArray(0) to FloatArray(0)
-        java.io.RandomAccessFile(wavFile, "r").use { raf ->
-            val fileLen = raf.length()
-            var dataOffset = 44L
-            var dataBytes = (fileLen - 44L).coerceAtLeast(0L)
+        val wavInfo = parseWavDataInfo(wavFile)
+        val frameCount = wavInfo.frameCount
+        if (frameCount <= 0) return FloatArray(0) to FloatArray(0)
 
-            // Parse RIFF chunks cleanly starting at offset 12
-            if (fileLen >= 44L) {
-                val hdr = ByteArray(12)
-                raf.seek(0L)
-                raf.readFully(hdr)
-                val riff = String(hdr, 0, 4, Charsets.US_ASCII)
-                val wave = String(hdr, 8, 4, Charsets.US_ASCII)
-                if (riff == "RIFF" && wave == "WAVE") {
-                    var pos = 12L
-                    val chunkHdr = ByteArray(8)
-                    while (pos + 8L <= fileLen) {
-                        raf.seek(pos)
-                        raf.readFully(chunkHdr)
-                        val id = String(chunkHdr, 0, 4, Charsets.US_ASCII)
-                        val chunkSize = ByteBuffer.wrap(chunkHdr, 4, 4)
-                            .order(ByteOrder.LITTLE_ENDIAN)
-                            .int.toLong() and 0xFFFFFFFFL
-                        if (id == "data") {
-                            dataOffset = pos + 8L
-                            dataBytes = minOf(chunkSize, (fileLen - dataOffset).coerceAtLeast(0L))
-                            break
-                        }
-                        val nextPos = pos + 8L + chunkSize + (chunkSize and 1L)
-                        if (nextPos <= pos) break
-                        pos = nextPos
-                    }
-                }
-            }
-
-            val frameCount = (dataBytes / 4L).toInt().coerceAtLeast(0)
-            if (frameCount <= 0) return FloatArray(0) to FloatArray(0)
-
+        RandomAccessFile(wavFile, "r").use { raf ->
             val left = FloatArray(frameCount)
             val right = FloatArray(frameCount)
-            val buf = ByteArray(64 * 1024)
-            raf.seek(dataOffset)
+            val bytesPerFrame = wavInfo.channels * 2
+            val buf = ByteArray(16384 * bytesPerFrame)
+            raf.seek(wavInfo.dataOffset)
 
             var frameIdx = 0
             while (frameIdx < frameCount) {
-                val remainingBytes = (frameCount - frameIdx) * 4
+                val remainingBytes = (frameCount - frameIdx) * bytesPerFrame
                 val toRead = minOf(buf.size, remainingBytes)
-                var readTotal = 0
-                while (readTotal < toRead) {
-                    val r = raf.read(buf, readTotal, toRead - readTotal)
-                    if (r <= 0) break
-                    readTotal += r
-                }
-                val usableFrames = readTotal / 4
+                val readTotal = readFullyUpTo(raf, buf, toRead)
+                val usableFrames = readTotal / bytesPerFrame
                 if (usableFrames <= 0) break
-                val sb = ByteBuffer.wrap(buf, 0, usableFrames * 4)
+                val sb = ByteBuffer.wrap(buf, 0, usableFrames * bytesPerFrame)
                     .order(ByteOrder.LITTLE_ENDIAN)
                     .asShortBuffer()
                 for (i in 0 until usableFrames) {
-                    left[frameIdx] = sb.get() / 32768f
-                    right[frameIdx] = sb.get() / 32768f
+                    val l = sb.get() / 32768f
+                    val r = if (wavInfo.channels >= 2) sb.get() / 32768f else l
+                    for (extra in 2 until wavInfo.channels) {
+                        sb.get()
+                    }
+                    left[frameIdx] = l
+                    right[frameIdx] = r
                     frameIdx++
                 }
             }
@@ -646,10 +707,165 @@ object OpenSourceAudioProcessor {
     }
 
     /**
+     * Disk-to-disk streaming STFT + 2D HPSS + Stereo Azimuth Wiener Masking.
+     * Uses bounded sliding windows and circular overlap-add buffers (~1.2 MB peak heap regardless of song length).
+     */
+    internal fun streamStftStemsFromWav(
+        srcWav: File,
+        instrOutWav: File?,
+        vocalOutWav: File?,
+        mixOutWav: File?,
+        vocalStrength: Float,
+        preserveBass: Boolean,
+        stemBalance: Float = 1.0f,
+        onProgress: (Float) -> Unit = {}
+    ): Int {
+        val wavInfo = parseWavDataInfo(srcWav)
+        val totalFrames = wavInfo.frameCount
+        if (totalFrames <= 0) {
+            instrOutWav?.let { writeWavHeader(it, 0L) }
+            vocalOutWav?.let { writeWavHeader(it, 0L) }
+            mixOutWav?.let { writeWavHeader(it, 0L) }
+            onProgress(1f)
+            return 0
+        }
+
+        val ch = wavInfo.channels.coerceIn(1, 2)
+        val bytesPerFrame = wavInfo.channels * 2
+        val (vocalGain, musicGain) = computeStemGains(stemBalance)
+        val ioBufBytes = ByteArray(4096 * bytesPerFrame)
+
+        val instrOut = instrOutWav?.let { BufferedOutputStream(FileOutputStream(it), 64 * 1024) }
+        val vocalOut = vocalOutWav?.let { BufferedOutputStream(FileOutputStream(it), 64 * 1024) }
+        val mixOut = mixOutWav?.let { BufferedOutputStream(FileOutputStream(it), 64 * 1024) }
+
+        val instrByteBuf = if (instrOut != null) ByteBuffer.allocate(4096 * 4).order(ByteOrder.LITTLE_ENDIAN) else null
+        val vocalByteBuf = if (vocalOut != null) ByteBuffer.allocate(4096 * 4).order(ByteOrder.LITTLE_ENDIAN) else null
+        val mixByteBuf = if (mixOut != null) ByteBuffer.allocate(4096 * 4).order(ByteOrder.LITTLE_ENDIAN) else null
+
+        var framesRemainingToRead = totalFrames
+        var writtenFrames = 0
+
+        try {
+            instrOut?.write(ByteArray(44))
+            vocalOut?.write(ByteArray(44))
+            mixOut?.write(ByteArray(44))
+
+            BufferedInputStream(FileInputStream(srcWav), 64 * 1024).use { rawIn ->
+                var toSkip = wavInfo.dataOffset
+                while (toSkip > 0L) {
+                    val skipped = rawIn.skip(toSkip)
+                    if (skipped > 0L) {
+                        toSkip -= skipped
+                    } else {
+                        if (rawIn.read() < 0) break
+                        toSkip--
+                    }
+                }
+
+                fun readStereoSamples(dstL: FloatArray, dstR: FloatArray, offset: Int, count: Int) {
+                    var filled = 0
+                    while (filled < count && framesRemainingToRead > 0) {
+                        val batch = minOf(count - filled, minOf(framesRemainingToRead, 4096))
+                        val bytesNeeded = batch * bytesPerFrame
+                        var readTotal = 0
+                        while (readTotal < bytesNeeded) {
+                            val r = rawIn.read(ioBufBytes, readTotal, bytesNeeded - readTotal)
+                            if (r <= 0) break
+                            readTotal += r
+                        }
+                        val usable = readTotal / bytesPerFrame
+                        if (usable <= 0) {
+                            framesRemainingToRead = 0
+                            break
+                        }
+                        val sb = ByteBuffer.wrap(ioBufBytes, 0, usable * bytesPerFrame)
+                            .order(ByteOrder.LITTLE_ENDIAN)
+                            .asShortBuffer()
+                        for (i in 0 until usable) {
+                            val sL = sb.get() / 32768f
+                            val sR = if (ch >= 2) sb.get() / 32768f else sL
+                            for (extra in 2 until wavInfo.channels) {
+                                sb.get()
+                            }
+                            dstL[offset + filled + i] = sL
+                            dstR[offset + filled + i] = sR
+                        }
+                        filled += usable
+                        framesRemainingToRead -= usable
+                    }
+                    for (i in filled until count) {
+                        dstL[offset + i] = 0f
+                        dstR[offset + i] = 0f
+                    }
+                }
+
+                fun writePairToBuf(out: BufferedOutputStream?, buf: ByteBuffer?, leftVal: Float, rightVal: Float) {
+                    if (out == null || buf == null) return
+                    buf.putShort((leftVal * 32767f).roundToInt().coerceIn(-32768, 32767).toShort())
+                    buf.putShort((rightVal * 32767f).roundToInt().coerceIn(-32768, 32767).toShort())
+                    if (!buf.hasRemaining()) {
+                        out.write(buf.array(), 0, buf.position())
+                        buf.clear()
+                    }
+                }
+
+                runStreamingStftPipeline(
+                    totalSamples = totalFrames,
+                    sampleRate = wavInfo.sampleRate,
+                    vocalStrength = vocalStrength,
+                    preserveBass = preserveBass,
+                    readSamples = ::readStereoSamples,
+                    onFlushSamples = { accIL, accIR, accVL, accVR, accNorm, accMask, startSample, endExclusive ->
+                        for (idx in startSample until endExclusive) {
+                            val slot = idx and accMask
+                            val d = accNorm[slot].coerceAtLeast(0.15f)
+                            val iL = softClipSample(accIL[slot] / d)
+                            val iR = softClipSample(accIR[slot] / d)
+                            val vL = softClipSample(accVL[slot] / d)
+                            val vR = softClipSample(accVR[slot] / d)
+                            writePairToBuf(instrOut, instrByteBuf, iL, iR)
+                            writePairToBuf(vocalOut, vocalByteBuf, vL, vR)
+                            if (mixOut != null && mixByteBuf != null) {
+                                val mL = softClipSample(iL * musicGain + vL * vocalGain)
+                                val mR = softClipSample(iR * musicGain + vR * vocalGain)
+                                writePairToBuf(mixOut, mixByteBuf, mL, mR)
+                            }
+                            writtenFrames++
+                        }
+                    },
+                    onProgress = onProgress
+                )
+            }
+
+            fun flushBuf(out: BufferedOutputStream?, buf: ByteBuffer?) {
+                if (out != null && buf != null) {
+                    if (buf.position() > 0) {
+                        out.write(buf.array(), 0, buf.position())
+                        buf.clear()
+                    }
+                    out.flush()
+                }
+            }
+            flushBuf(instrOut, instrByteBuf)
+            flushBuf(vocalOut, vocalByteBuf)
+            flushBuf(mixOut, mixByteBuf)
+        } finally {
+            runCatching { instrOut?.close() }
+            runCatching { vocalOut?.close() }
+            runCatching { mixOut?.close() }
+        }
+
+        val dataBytes = writtenFrames.toLong() * 4L
+        instrOutWav?.let { patchWavHeader(it, dataBytes) }
+        vocalOutWav?.let { patchWavHeader(it, dataBytes) }
+        mixOutWav?.let { patchWavHeader(it, dataBytes) }
+        return writtenFrames
+    }
+
+    /**
      * Pro Open-Source Source Separation using JTransforms 75%-Overlap STFT + 2D HPSS + Stereo Azimuth Wiener Masking.
-     * Stage 1: Complex STFT forward transform via JTransforms FloatFFT_1D.
-     * Stage 2: Streaming 11-frame Temporal Harmonic vs 9-bin Spectral Percussive separation (HPSS) so center drums stay in Music.
-     * Stage 3: Complex L/R Phase Coherence + Azimuth Center Index + Band Shaping + Temporally Smoothed Wiener Masking.
+     * Retained for fast in-memory DSP testing on short arrays; full-song app execution uses [streamStftStemsFromWav].
      */
     internal fun processStftStemsPcm(
         leftIn: FloatArray,
@@ -663,21 +879,89 @@ object OpenSourceAudioProcessor {
             return (FloatArray(0) to FloatArray(0)) to (FloatArray(0) to FloatArray(0))
         }
 
-        val fftSize = if (len >= 16384) 4096 else 2048
+        val instrL = FloatArray(len)
+        val instrR = FloatArray(len)
+        val vocalL = FloatArray(len)
+        val vocalR = FloatArray(len)
+        var readCursor = 0
+
+        runStreamingStftPipeline(
+            totalSamples = len,
+            sampleRate = SAMPLE_RATE,
+            vocalStrength = vocalStrength,
+            preserveBass = preserveBass,
+            readSamples = { dstL, dstR, offset, count ->
+                val avail = (len - readCursor).coerceAtLeast(0)
+                val toCopy = minOf(count, avail)
+                if (toCopy > 0) {
+                    System.arraycopy(leftIn, readCursor, dstL, offset, toCopy)
+                    System.arraycopy(rightIn, readCursor, dstR, offset, toCopy)
+                    readCursor += toCopy
+                }
+                for (i in toCopy until count) {
+                    dstL[offset + i] = 0f
+                    dstR[offset + i] = 0f
+                }
+            },
+            onFlushSamples = { accIL, accIR, accVL, accVR, accNorm, accMask, startSample, endExclusive ->
+                for (idx in startSample until endExclusive) {
+                    val slot = idx and accMask
+                    val d = accNorm[slot].coerceAtLeast(0.15f)
+                    instrL[idx] = softClipSample(accIL[slot] / d)
+                    instrR[idx] = softClipSample(accIR[slot] / d)
+                    vocalL[idx] = softClipSample(accVL[slot] / d)
+                    vocalR[idx] = softClipSample(accVR[slot] / d)
+                }
+            },
+            onProgress = onProgress
+        )
+
+        return (instrL to instrR) to (vocalL to vocalR)
+    }
+
+    private fun runStreamingStftPipeline(
+        totalSamples: Int,
+        sampleRate: Int,
+        vocalStrength: Float,
+        preserveBass: Boolean,
+        readSamples: (dstL: FloatArray, dstR: FloatArray, offset: Int, count: Int) -> Unit,
+        onFlushSamples: (
+            accInstrL: FloatArray,
+            accInstrR: FloatArray,
+            accVocalL: FloatArray,
+            accVocalR: FloatArray,
+            accNorm: FloatArray,
+            accMask: Int,
+            startSample: Int,
+            endExclusive: Int
+        ) -> Unit,
+        onProgress: (Float) -> Unit
+    ) {
+        if (totalSamples <= 0) {
+            onProgress(1f)
+            return
+        }
+
+        val fftSize = if (totalSamples >= 16384) 4096 else 2048
         val hopSize = fftSize / 4 // 75% overlap for artifact-free overlap-add
         val halfFft = fftSize / 2
         val bins = halfFft + 1
+        val accCap = fftSize * 2 // power of 2 >= fftSize + hopSize
+        val accMask = accCap - 1
+
         val window = FloatArray(fftSize) { i ->
             (0.5f * (1f - cos(2.0 * PI * i / fftSize))).toFloat()
         }
         val fftEngine = FloatFFT_1D(fftSize.toLong())
         val sharpness = 1.65f + (1f - vocalSuppressionScale(vocalStrength)) * 2.8f
 
-        val instrL = FloatArray(len)
-        val instrR = FloatArray(len)
-        val vocalL = FloatArray(len)
-        val vocalR = FloatArray(len)
-        val normAcc = FloatArray(len)
+        val inWinL = FloatArray(fftSize)
+        val inWinR = FloatArray(fftSize)
+        val accInstrL = FloatArray(accCap)
+        val accInstrR = FloatArray(accCap)
+        val accVocalL = FloatArray(accCap)
+        val accVocalR = FloatArray(accCap)
+        val accNorm = FloatArray(accCap)
 
         val fftComplexL = FloatArray(fftSize * 2)
         val fftComplexR = FloatArray(fftSize * 2)
@@ -700,7 +984,7 @@ object OpenSourceAudioProcessor {
         val freqScratch = FloatArray(9)
         val prevMask = FloatArray(bins)
 
-        val hzPerBin = SAMPLE_RATE.toFloat() / fftSize.toFloat()
+        val hzPerBin = sampleRate.toFloat() / fftSize.toFloat()
         val bandWeights = FloatArray(bins) { k ->
             val freq = k * hzPerBin
             when {
@@ -712,16 +996,28 @@ object OpenSourceAudioProcessor {
             }
         }
 
-        val framePositions = ArrayList<Int>((len / hopSize) + 2)
-        var pCursor = 0
-        while (pCursor < len) {
-            framePositions += pCursor
-            pCursor += hopSize
+        val totalFrames = ((totalSamples + hopSize - 1) / hopSize).coerceAtLeast(1)
+        var flushedCursor = 0
+
+        fun flushAccumulatorUpTo(targetExclusive: Int) {
+            val end = targetExclusive.coerceAtMost(totalSamples)
+            if (end <= flushedCursor) return
+            onFlushSamples(accInstrL, accInstrR, accVocalL, accVocalR, accNorm, accMask, flushedCursor, end)
+            for (idx in flushedCursor until end) {
+                val s = idx and accMask
+                accInstrL[s] = 0f
+                accInstrR[s] = 0f
+                accVocalL[s] = 0f
+                accVocalR[s] = 0f
+                accNorm[s] = 0f
+            }
+            flushedCursor = end
         }
-        val totalFrames = framePositions.size.coerceAtLeast(1)
 
         fun emitSynthesizedFrame(ringSlot: Int, validSlots: Int) {
             val outPos = ringPos[ringSlot]
+            flushAccumulatorUpTo(outPos)
+
             val lReArr = ringLRe[ringSlot]
             val lImArr = ringLIm[ringSlot]
             val rReArr = ringRRe[ringSlot]
@@ -744,13 +1040,11 @@ object OpenSourceAudioProcessor {
                 val midPow = mRe * mRe + mIm * mIm
                 val sidePow = sRe * sRe + sIm * sIm
 
-                // Complex L/R phase alignment (distinguishes panned reverb from lead vocal)
                 val lrDot = lRe * rRe + lIm * rIm
                 val phaseCoherence = ((2f * lrDot) / (lPow + rPow + 1e-12f)).coerceIn(0f, 1f)
                 val azimuthCenter = (midPow / (midPow + sharpness * sidePow + 1e-12f)) *
                     (0.42f + 0.58f * phaseCoherence)
 
-                // Stage 2: HPSS Median Filter (Time median = Harmonic vocal, Freq median = Percussive drum)
                 val filledSlots = validSlots.coerceIn(1, hpssWin)
                 for (t in 0 until filledSlots) {
                     timeScratch[t] = ringMidMag[t][k]
@@ -771,12 +1065,10 @@ object OpenSourceAudioProcessor {
 
                 val rawVocalMask = (azimuthCenter * (0.38f + 0.62f * harmonicMask) * bandWeights[k])
                     .coerceIn(0f, 1f)
-                // Temporal Wiener smoothing prevents watery musical noise
                 val smoothed = (prevMask[k] * 0.22f + rawVocalMask * 0.78f).coerceIn(0f, 1f)
                 prevMask[k] = smoothed
                 val vocalMask = (smoothed.pow(1.08f) * vocalStrength).coerceIn(0f, 1f)
 
-                // Separate L/R preserving natural stereo width on both Vocal & Instrumental
                 val vMidRe = mRe * vocalMask
                 val vMidIm = mIm * vocalMask
                 val vSideScale = vocalMask * 0.14f
@@ -819,31 +1111,33 @@ object OpenSourceAudioProcessor {
             fftEngine.complexInverse(vComplexL, true)
             fftEngine.complexInverse(vComplexR, true)
 
-            for (i in 0 until fftSize) {
-                val outIdx = outPos + i
-                if (outIdx < len) {
-                    val w = window[i]
-                    instrL[outIdx] += iComplexL[2 * i] * w
-                    instrR[outIdx] += iComplexR[2 * i] * w
-                    vocalL[outIdx] += vComplexL[2 * i] * w
-                    vocalR[outIdx] += vComplexR[2 * i] * w
-                    normAcc[outIdx] += w * w
-                }
+            val limit = minOf(fftSize, totalSamples - outPos)
+            for (i in 0 until limit) {
+                val s = (outPos + i) and accMask
+                val w = window[i]
+                accInstrL[s] += iComplexL[2 * i] * w
+                accInstrR[s] += iComplexR[2 * i] * w
+                accVocalL[s] += vComplexL[2 * i] * w
+                accVocalR[s] += vComplexR[2 * i] * w
+                accNorm[s] += w * w
             }
         }
 
+        // Prime initial input window [0 until fftSize)
+        readSamples(inWinL, inWinR, 0, fftSize)
+
         for (frameIdx in 0 until totalFrames) {
-            val pos = framePositions[frameIdx]
+            val pos = frameIdx * hopSize
+            if (frameIdx > 0) {
+                System.arraycopy(inWinL, hopSize, inWinL, 0, fftSize - hopSize)
+                System.arraycopy(inWinR, hopSize, inWinR, 0, fftSize - hopSize)
+                readSamples(inWinL, inWinR, fftSize - hopSize, hopSize)
+            }
+
             for (i in 0 until fftSize) {
-                val sampleIdx = pos + i
                 val w = window[i]
-                if (sampleIdx < len) {
-                    fftComplexL[2 * i] = leftIn[sampleIdx] * w
-                    fftComplexR[2 * i] = rightIn[sampleIdx] * w
-                } else {
-                    fftComplexL[2 * i] = 0f
-                    fftComplexR[2 * i] = 0f
-                }
+                fftComplexL[2 * i] = inWinL[i] * w
+                fftComplexR[2 * i] = inWinR[i] * w
                 fftComplexL[2 * i + 1] = 0f
                 fftComplexR[2 * i + 1] = 0f
             }
@@ -881,22 +1175,14 @@ object OpenSourceAudioProcessor {
             }
         }
 
-        // Flush remaining centered frames in the HPSS lookahead ring
         val startFlush = (totalFrames - hpssHalf).coerceAtLeast(0)
         val finalValid = minOf(totalFrames, hpssWin)
         for (f in startFlush until totalFrames) {
             emitSynthesizedFrame(f % hpssWin, finalValid)
         }
 
-        for (i in 0 until len) {
-            val d = normAcc[i].coerceAtLeast(0.15f)
-            instrL[i] = softClipSample(instrL[i] / d)
-            instrR[i] = softClipSample(instrR[i] / d)
-            vocalL[i] = softClipSample(vocalL[i] / d)
-            vocalR[i] = softClipSample(vocalR[i] / d)
-        }
+        flushAccumulatorUpTo(totalSamples)
         onProgress(1f)
-        return (instrL to instrR) to (vocalL to vocalR)
     }
 
     private fun fastMedian(buf: FloatArray, count: Int): Float {
@@ -917,27 +1203,6 @@ object OpenSourceAudioProcessor {
 
     private fun vocalSuppressionScale(s: Float): Float = s.coerceIn(0.4f, 1.0f)
 
-    private fun writeStereoWavFromFloats(left: FloatArray, right: FloatArray, destWav: File) {
-        val len = minOf(left.size, right.size)
-        BufferedOutputStream(FileOutputStream(destWav), 64 * 1024).use { out ->
-            out.write(ByteArray(44))
-            val buf = ByteBuffer.allocate(4096 * 4).order(ByteOrder.LITTLE_ENDIAN)
-            for (i in 0 until len) {
-                buf.putShort((left[i] * 32767f).roundToInt().coerceIn(-32768, 32767).toShort())
-                buf.putShort((right[i] * 32767f).roundToInt().coerceIn(-32768, 32767).toShort())
-                if (!buf.hasRemaining()) {
-                    out.write(buf.array(), 0, buf.position())
-                    buf.clear()
-                }
-            }
-            if (buf.position() > 0) {
-                out.write(buf.array(), 0, buf.position())
-            }
-            out.flush()
-        }
-        patchWavHeader(destWav, len * 4L)
-    }
-
     private fun convertWavToStandardMidi(
         srcWav: File,
         destMidi: File,
@@ -945,15 +1210,71 @@ object OpenSourceAudioProcessor {
         sensitivity: Float,
         onProgress: (Float) -> Unit
     ) {
-        val (left, right) = readStereoWavFrames(srcWav)
-        val mono = FloatArray(left.size) { i -> 0.5f * (left[i] + right[i]) }
-        val midiBytes = transcribeMonoPcmToMidiBytes(
-            monoPcm = mono,
-            sampleRate = SAMPLE_RATE,
-            programNumber = programNumber,
-            sensitivity = sensitivity,
-            onProgress = onProgress
-        )
+        val wavInfo = parseWavDataInfo(srcWav)
+        val totalFrames = wavInfo.frameCount
+        if (totalFrames <= 0) {
+            val emptyMidi = transcribeMonoPcmToMidiBytes(FloatArray(0), wavInfo.sampleRate, programNumber, sensitivity, onProgress)
+            destMidi.writeBytes(emptyMidi)
+            return
+        }
+
+        val ch = wavInfo.channels
+        val bytesPerFrame = ch * 2
+        val ioBufBytes = ByteArray(4096 * bytesPerFrame)
+        var framesRemaining = totalFrames
+
+        val midiBytes = BufferedInputStream(FileInputStream(srcWav), 64 * 1024).use { rawIn ->
+            var toSkip = wavInfo.dataOffset
+            while (toSkip > 0L) {
+                val skipped = rawIn.skip(toSkip)
+                if (skipped > 0L) {
+                    toSkip -= skipped
+                } else {
+                    if (rawIn.read() < 0) break
+                    toSkip--
+                }
+            }
+
+            transcribeMonoStreamToMidiBytes(
+                totalSamples = totalFrames,
+                sampleRate = wavInfo.sampleRate,
+                programNumber = programNumber,
+                sensitivity = sensitivity,
+                readMonoSamples = { dst, offset, count ->
+                    var filled = 0
+                    while (filled < count && framesRemaining > 0) {
+                        val batch = minOf(count - filled, minOf(framesRemaining, 4096))
+                        val bytesNeeded = batch * bytesPerFrame
+                        var readTotal = 0
+                        while (readTotal < bytesNeeded) {
+                            val r = rawIn.read(ioBufBytes, readTotal, bytesNeeded - readTotal)
+                            if (r <= 0) break
+                            readTotal += r
+                        }
+                        val usable = readTotal / bytesPerFrame
+                        if (usable <= 0) {
+                            framesRemaining = 0
+                            break
+                        }
+                        val sb = ByteBuffer.wrap(ioBufBytes, 0, usable * bytesPerFrame)
+                            .order(ByteOrder.LITTLE_ENDIAN)
+                            .asShortBuffer()
+                        for (i in 0 until usable) {
+                            val l = sb.get() / 32768f
+                            val r = if (ch >= 2) sb.get() / 32768f else l
+                            for (extra in 2 until ch) sb.get()
+                            dst[offset + filled + i] = 0.5f * (l + r)
+                        }
+                        filled += usable
+                        framesRemaining -= usable
+                    }
+                    for (i in filled until count) {
+                        dst[offset + i] = 0f
+                    }
+                },
+                onProgress = onProgress
+            )
+        }
         destMidi.writeBytes(midiBytes)
     }
 
@@ -967,6 +1288,35 @@ object OpenSourceAudioProcessor {
         sensitivity: Float = 0.65f,
         onProgress: (Float) -> Unit = {}
     ): ByteArray {
+        var cursor = 0
+        return transcribeMonoStreamToMidiBytes(
+            totalSamples = monoPcm.size,
+            sampleRate = sampleRate,
+            programNumber = programNumber,
+            sensitivity = sensitivity,
+            readMonoSamples = { dst, offset, count ->
+                val avail = (monoPcm.size - cursor).coerceAtLeast(0)
+                val toCopy = minOf(count, avail)
+                if (toCopy > 0) {
+                    System.arraycopy(monoPcm, cursor, dst, offset, toCopy)
+                    cursor += toCopy
+                }
+                for (i in toCopy until count) {
+                    dst[offset + i] = 0f
+                }
+            },
+            onProgress = onProgress
+        )
+    }
+
+    private fun transcribeMonoStreamToMidiBytes(
+        totalSamples: Int,
+        sampleRate: Int,
+        programNumber: Int,
+        sensitivity: Float,
+        readMonoSamples: (dst: FloatArray, offset: Int, count: Int) -> Unit,
+        onProgress: (Float) -> Unit
+    ): ByteArray {
         val fftSize = 4096
         val hopSize = 1024 // ~23.2 ms @ 44.1kHz
         val ticksPerQuarter = 480 // @ 120 BPM => 500,000 us/quarter => 1.04167 ms/tick
@@ -975,6 +1325,7 @@ object OpenSourceAudioProcessor {
         val window = FloatArray(fftSize) { i ->
             (0.5f * (1f - cos(2.0 * PI * i / fftSize))).toFloat()
         }
+        val monoWin = FloatArray(fftSize)
         val real = FloatArray(fftSize)
         val imag = FloatArray(fftSize)
         val mag = FloatArray(fftSize / 2)
@@ -985,15 +1336,22 @@ object OpenSourceAudioProcessor {
         val activeNotes = HashMap<Int, Int>() // midiNote -> frameStarted
         val thresholdFactor = (1.15f - sensitivity * 0.75f).coerceIn(0.25f, 1.0f)
 
-        val totalFrames = (monoPcm.size / hopSize).coerceAtLeast(1)
+        val totalFrames = (totalSamples / hopSize).coerceAtLeast(1)
         var pos = 0
         var frameIdx = 0
 
-        while (pos < monoPcm.size) {
+        if (totalSamples > 0) {
+            readMonoSamples(monoWin, 0, fftSize)
+        }
+
+        while (pos < totalSamples) {
+            if (frameIdx > 0) {
+                System.arraycopy(monoWin, hopSize, monoWin, 0, fftSize - hopSize)
+                readMonoSamples(monoWin, fftSize - hopSize, hopSize)
+            }
             var rmsSum = 0.0
             for (i in 0 until fftSize) {
-                val idx = pos + i
-                val s = if (idx < monoPcm.size) monoPcm[idx] else 0f
+                val s = monoWin[i]
                 rmsSum += s * s
                 real[i] = s * window[i]
                 imag[i] = 0f
@@ -1487,43 +1845,96 @@ object OpenSourceAudioProcessor {
                     startMs = startMs,
                     endMs = endMs
                 )
-                val (leftIn, rightIn) = readStereoWavFrames(fullTempWav)
-                if (leftIn.isEmpty()) {
+                val wavInfo = parseWavDataInfo(fullTempWav)
+                val totalIn = wavInfo.frameCount
+                if (totalIn <= 0) {
                     writeWavHeader(destWav, 0L)
                     return@runCatching destWav
                 }
 
                 val safeSpeed = speed.coerceIn(0.25f, 4.0f)
                 val safeVol = volume.coerceIn(0f, 2.0f)
-                val outLen = ((leftIn.size / safeSpeed).roundToInt()).coerceAtLeast(1)
-                val outL = FloatArray(outLen)
-                val outR = FloatArray(outLen)
+                val outLen = ((totalIn / safeSpeed).roundToInt()).coerceAtLeast(1)
+                val ch = wavInfo.channels.coerceIn(1, 2)
+                val bytesPerFrame = wavInfo.channels * 2
 
                 val fadeInSamples = ((fadeInMs / 1000.0) * SAMPLE_RATE).roundToInt().coerceIn(0, outLen / 2)
                 val fadeOutSamples = ((fadeOutMs / 1000.0) * SAMPLE_RATE).roundToInt().coerceIn(0, outLen / 2)
 
-                for (i in 0 until outLen) {
-                    val srcPos = (i * safeSpeed.toDouble()).coerceAtMost((leftIn.size - 1).toDouble())
-                    val i0 = srcPos.toInt()
-                    val i1 = (i0 + 1).coerceAtMost(leftIn.size - 1)
-                    val frac = (srcPos - i0).toFloat()
+                val chunkFrames = 16384
+                var chunkStartFrame = -1
+                var chunkFramesCount = 0
+                val chunkL = FloatArray(chunkFrames)
+                val chunkR = FloatArray(chunkFrames)
+                val rawChunkBuf = ByteArray(chunkFrames * bytesPerFrame)
 
-                    var l = leftIn[i0] + (leftIn[i1] - leftIn[i0]) * frac
-                    var r = rightIn[i0] + (rightIn[i1] - rightIn[i0]) * frac
+                RandomAccessFile(fullTempWav, "r").use { raf ->
+                    fun ensureFrameLoaded(frameIdx: Int) {
+                        if (frameIdx >= chunkStartFrame && frameIdx < chunkStartFrame + chunkFramesCount) return
+                        val start = (frameIdx - 2).coerceIn(0, (totalIn - 1).coerceAtLeast(0))
+                        val toReadFrames = minOf(chunkFrames, totalIn - start)
+                        raf.seek(wavInfo.dataOffset + start.toLong() * bytesPerFrame.toLong())
+                        val readTotal = readFullyUpTo(raf, rawChunkBuf, toReadFrames * bytesPerFrame)
+                        val usable = readTotal / bytesPerFrame
+                        val sb = ByteBuffer.wrap(rawChunkBuf, 0, usable * bytesPerFrame)
+                            .order(ByteOrder.LITTLE_ENDIAN)
+                            .asShortBuffer()
+                        for (k in 0 until usable) {
+                            val l = sb.get() / 32768f
+                            val r = if (ch >= 2) sb.get() / 32768f else l
+                            for (extra in 2 until wavInfo.channels) sb.get()
+                            chunkL[k] = l
+                            chunkR[k] = r
+                        }
+                        chunkStartFrame = start
+                        chunkFramesCount = usable.coerceAtLeast(1)
+                    }
 
-                    var env = safeVol
-                    if (fadeInSamples > 0 && i < fadeInSamples) {
-                        env *= (i.toFloat() / fadeInSamples.toFloat())
+                    fun samplePairAt(frameIdx: Int): Pair<Float, Float> {
+                        val safeFrame = frameIdx.coerceIn(0, totalIn - 1)
+                        ensureFrameLoaded(safeFrame)
+                        val local = (safeFrame - chunkStartFrame).coerceIn(0, chunkFramesCount - 1)
+                        return chunkL[local] to chunkR[local]
                     }
-                    if (fadeOutSamples > 0 && i >= outLen - fadeOutSamples) {
-                        val rem = (outLen - 1 - i).coerceAtLeast(0)
-                        env *= (rem.toFloat() / fadeOutSamples.toFloat())
+
+                    BufferedOutputStream(FileOutputStream(destWav), 64 * 1024).use { out ->
+                        out.write(ByteArray(44))
+                        val outBuf = ByteBuffer.allocate(4096 * 4).order(ByteOrder.LITTLE_ENDIAN)
+                        for (i in 0 until outLen) {
+                            val srcPos = (i * safeSpeed.toDouble()).coerceAtMost((totalIn - 1).toDouble())
+                            val i0 = srcPos.toInt()
+                            val i1 = (i0 + 1).coerceAtMost(totalIn - 1)
+                            val frac = (srcPos - i0).toFloat()
+
+                            val (l0, r0) = samplePairAt(i0)
+                            val (l1, r1) = samplePairAt(i1)
+                            val l = l0 + (l1 - l0) * frac
+                            val r = r0 + (r1 - r0) * frac
+
+                            var env = safeVol
+                            if (fadeInSamples > 0 && i < fadeInSamples) {
+                                env *= (i.toFloat() / fadeInSamples.toFloat())
+                            }
+                            if (fadeOutSamples > 0 && i >= outLen - fadeOutSamples) {
+                                val rem = (outLen - 1 - i).coerceAtLeast(0)
+                                env *= (rem.toFloat() / fadeOutSamples.toFloat())
+                            }
+                            val sL = (l * env).coerceIn(-1f, 1f)
+                            val sR = (r * env).coerceIn(-1f, 1f)
+                            outBuf.putShort((sL * 32767f).roundToInt().coerceIn(-32768, 32767).toShort())
+                            outBuf.putShort((sR * 32767f).roundToInt().coerceIn(-32768, 32767).toShort())
+                            if (!outBuf.hasRemaining()) {
+                                out.write(outBuf.array(), 0, outBuf.position())
+                                outBuf.clear()
+                            }
+                        }
+                        if (outBuf.position() > 0) {
+                            out.write(outBuf.array(), 0, outBuf.position())
+                        }
+                        out.flush()
                     }
-                    outL[i] = (l * env).coerceIn(-1f, 1f)
-                    outR[i] = (r * env).coerceIn(-1f, 1f)
                 }
-
-                writeStereoWavFromFloats(outL, outR, destWav)
+                patchWavHeader(destWav, outLen.toLong() * 4L)
                 destWav
             } finally {
                 runCatching { fullTempWav.delete() }
@@ -1866,35 +2277,63 @@ class LiveStemPreviewPlayer {
             }
             audioTrack = track
             val chunkFrames = 2048
+            val chunkBytes = chunkFrames * 4
+            val instrBytes = ByteArray(chunkBytes)
+            val vocalBytes = ByteArray(chunkBytes)
             val pcmShorts = ShortArray(chunkFrames * 2)
             var lastUiNotifyMs = 0L
 
             try {
-                track.play()
-                val total = s.frameCount
-                while (isActive && playing && currentFrame < total) {
-                    val framesNow = minOf(chunkFrames, total - currentFrame)
-                    val (vocalGain, musicGain) = OpenSourceAudioProcessor.computeStemGains(balance)
-                    val base = currentFrame
-                    for (i in 0 until framesNow) {
-                        val idx = base + i
-                        val mL = s.instrLeft[idx] * musicGain + s.vocalLeft[idx] * vocalGain
-                        val mR = s.instrRight[idx] * musicGain + s.vocalRight[idx] * vocalGain
-                        pcmShorts[i * 2] = mL.roundToInt().coerceIn(-32768, 32767).toShort()
-                        pcmShorts[i * 2 + 1] = mR.roundToInt().coerceIn(-32768, 32767).toShort()
-                    }
-                    track.write(pcmShorts, 0, framesNow * 2)
-                    currentFrame += framesNow
+                RandomAccessFile(s.instrWavFile, "r").use { instrRaf ->
+                    RandomAccessFile(s.vocalWavFile, "r").use { vocalRaf ->
+                        track.play()
+                        val total = s.frameCount
+                        var rafCursor = -1
+                        while (isActive && playing) {
+                            val posFrame = currentFrame
+                            if (posFrame >= total) break
+                            if (rafCursor != posFrame) {
+                                instrRaf.seek(s.instrDataOffset + posFrame.toLong() * 4L)
+                                vocalRaf.seek(s.vocalDataOffset + posFrame.toLong() * 4L)
+                                rafCursor = posFrame
+                            }
+                            val framesNow = minOf(chunkFrames, total - posFrame)
+                            val bytesNeeded = framesNow * 4
+                            val readI = OpenSourceAudioProcessor.readFullyUpTo(instrRaf, instrBytes, bytesNeeded)
+                            val readV = OpenSourceAudioProcessor.readFullyUpTo(vocalRaf, vocalBytes, bytesNeeded)
+                            val usableFrames = minOf(readI, readV) / 4
+                            if (usableFrames <= 0) break
 
-                    val now = System.currentTimeMillis()
-                    if (now - lastUiNotifyMs >= 90L) {
-                        lastUiNotifyMs = now
-                        val posMs = ((currentFrame.toDouble() / sr.toDouble()) * 1000.0).toLong()
-                        onPositionUpdate(posMs, true)
+                            val sbI = ByteBuffer.wrap(instrBytes, 0, usableFrames * 4)
+                                .order(ByteOrder.LITTLE_ENDIAN)
+                                .asShortBuffer()
+                            val sbV = ByteBuffer.wrap(vocalBytes, 0, usableFrames * 4)
+                                .order(ByteOrder.LITTLE_ENDIAN)
+                                .asShortBuffer()
+                            val (vocalGain, musicGain) = OpenSourceAudioProcessor.computeStemGains(balance)
+                            for (i in 0 until usableFrames) {
+                                val mL = sbI.get() * musicGain + sbV.get() * vocalGain
+                                val mR = sbI.get() * musicGain + sbV.get() * vocalGain
+                                pcmShorts[i * 2] = mL.roundToInt().coerceIn(-32768, 32767).toShort()
+                                pcmShorts[i * 2 + 1] = mR.roundToInt().coerceIn(-32768, 32767).toShort()
+                            }
+                            track.write(pcmShorts, 0, usableFrames * 2)
+                            rafCursor = posFrame + usableFrames
+                            if (currentFrame == posFrame) {
+                                currentFrame = rafCursor
+                            }
+
+                            val now = System.currentTimeMillis()
+                            if (now - lastUiNotifyMs >= 90L) {
+                                lastUiNotifyMs = now
+                                val posMs = ((currentFrame.toDouble() / sr.toDouble()) * 1000.0).toLong()
+                                onPositionUpdate(posMs, true)
+                            }
+                        }
+                        if (currentFrame >= total) {
+                            currentFrame = 0
+                        }
                     }
-                }
-                if (currentFrame >= total) {
-                    currentFrame = 0
                 }
             } catch (_: Throwable) {
                 // Stop safely on audio focus or track release

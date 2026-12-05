@@ -1636,11 +1636,16 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Studio Hub Audio Lab Actions (Vocal Cut / Split Stems / Auto-MIDI) ----
 
-    fun selectAudioLabLibraryItem(entity: DownloadEntity) {
-        val src = entity.outputFilePath?.takeIf { File(it).exists() } ?: entity.publicUriString ?: return
+    private fun releaseActiveStemsSession() {
         stemPreviewPlayer.release()
+        activeStemsSession?.releaseFiles()
         activeStemsSession = null
         preparedStemsSignature = null
+    }
+
+    fun selectAudioLabLibraryItem(entity: DownloadEntity) {
+        val src = entity.outputFilePath?.takeIf { File(it).exists() } ?: entity.publicUriString ?: return
+        releaseActiveStemsSession()
         _audioLab.value = _audioLab.value.copy(
             sourceTitle = entity.title,
             sourcePathOrUri = src,
@@ -1655,9 +1660,7 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
     fun selectAudioLabLocalUri(uri: Uri) {
         val title = resolveDisplayName(uri) ?: "Local Media"
         val mime = app.contentResolver.getType(uri).orEmpty().lowercase()
-        stemPreviewPlayer.release()
-        activeStemsSession = null
-        preparedStemsSignature = null
+        releaseActiveStemsSession()
         _audioLab.value = _audioLab.value.copy(
             sourceTitle = title,
             sourcePathOrUri = uri.toString(),
@@ -1683,9 +1686,7 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
         val dspChanged = (vocalCutStrength != null && nextStrength != cur.vocalCutStrength) ||
             (preserveBass != null && nextBass != cur.preserveBass)
         if (dspChanged) {
-            stemPreviewPlayer.release()
-            activeStemsSession = null
-            preparedStemsSignature = null
+            releaseActiveStemsSession()
         }
         if (stemBalance != null) {
             stemPreviewPlayer.setBalance(nextBalance)
@@ -1708,7 +1709,7 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
         if (cur.isProcessing) return
 
         val sig = "$src|${cur.vocalCutStrength}|${cur.preserveBass}"
-        if (preparedStemsSignature == sig && activeStemsSession != null) {
+        if (preparedStemsSignature == sig && activeStemsSession?.isValid() == true) {
             stemPreviewPlayer.setBalance(cur.stemBalance)
             if (autoPlay) startAudioLabStemPlayback()
             return
@@ -1734,6 +1735,7 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
             )
             res.fold(
                 onSuccess = { session ->
+                    releaseActiveStemsSession()
                     activeStemsSession = session
                     preparedStemsSignature = sig
                     stemPreviewPlayer.loadSession(session)
@@ -1773,7 +1775,7 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
         if (cur.isPreviewPlaying) {
             stemPreviewPlayer.pause()
             _audioLab.value = cur.copy(isPreviewPlaying = false)
-        } else if (activeStemsSession != null && cur.hasPreparedStems) {
+        } else if (activeStemsSession?.isValid() == true && cur.hasPreparedStems) {
             startAudioLabStemPlayback()
         } else {
             prepareAudioLabStems(autoPlay = true)
@@ -1806,7 +1808,7 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
                 else -> "Balance Mix"
             }
             val sig = "$src|${cur.vocalCutStrength}|${cur.preserveBass}"
-            val session = if (preparedStemsSignature == sig) activeStemsSession else null
+            val session = activeStemsSession?.takeIf { preparedStemsSignature == sig && it.isValid() }
 
             val fileRes = if (session != null) {
                 OpenSourceAudioProcessor.exportInteractiveSessionMix(
@@ -2347,7 +2349,7 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
-        stemPreviewPlayer.release()
+        releaseActiveStemsSession()
         super.onCleared()
     }
 }

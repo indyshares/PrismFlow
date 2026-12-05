@@ -414,5 +414,109 @@ class ExampleUnitTest {
         assertEquals("เพลงที่ 1_2", thirdDup)
         assertEquals("เพลงที่ 1", fourthDiffExt)
     }
+
+    @Test
+    fun streamingStftAndFileBackedSessionWorkAcrossCircularBufferWraparounds() {
+        val sr = com.example.engine.OpenSourceAudioProcessor.SAMPLE_RATE
+        // 24,576 frames > 16,384 (forces 4096-pt FFT, 1024 hop, and multiple 8192 circular accumulator wraps)
+        val totalFrames = 24_576
+        val tempDir = java.nio.file.Files.createTempDirectory("prism_stream_test_").toFile()
+        try {
+            val srcWav = java.io.File(tempDir, "src.wav")
+            val instrWav = java.io.File(tempDir, "instr.wav")
+            val vocalWav = java.io.File(tempDir, "vocal.wav")
+            val mixWav = java.io.File(tempDir, "mix.wav")
+
+            val dataBytes = totalFrames * 4
+            val header = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+                put('R'.code.toByte()); put('I'.code.toByte()); put('F'.code.toByte()); put('F'.code.toByte())
+                putInt(dataBytes + 36)
+                put('W'.code.toByte()); put('A'.code.toByte()); put('V'.code.toByte()); put('E'.code.toByte())
+                put('f'.code.toByte()); put('m'.code.toByte()); put('t'.code.toByte()); put(' '.code.toByte())
+                putInt(16); putShort(1); putShort(2); putInt(sr); putInt(sr * 4); putShort(4); putShort(16)
+                put('d'.code.toByte()); put('a'.code.toByte()); put('t'.code.toByte()); put('a'.code.toByte())
+                putInt(dataBytes)
+            }.array()
+
+            java.io.BufferedOutputStream(java.io.FileOutputStream(srcWav)).use { out ->
+                out.write(header)
+                val frameBuf = java.nio.ByteBuffer.allocate(4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                for (i in 0 until totalFrames) {
+                    val t = i.toDouble() / sr
+                    val vocalCenter = 0.55 * kotlin.math.sin(2.0 * kotlin.math.PI * 1000.0 * t)
+                    val sideInstr = 0.35 * kotlin.math.sin(2.0 * kotlin.math.PI * 330.0 * t)
+                    val sL = ((vocalCenter + sideInstr) * 32767.0).toInt().coerceIn(-32768, 32767).toShort()
+                    val sR = ((vocalCenter - sideInstr) * 32767.0).toInt().coerceIn(-32768, 32767).toShort()
+                    frameBuf.clear()
+                    frameBuf.putShort(sL)
+                    frameBuf.putShort(sR)
+                    out.write(frameBuf.array())
+                }
+            }
+
+            val written = com.example.engine.OpenSourceAudioProcessor.streamStftStemsFromWav(
+                srcWav = srcWav,
+                instrOutWav = instrWav,
+                vocalOutWav = vocalWav,
+                mixOutWav = mixWav,
+                vocalStrength = 0.96f,
+                preserveBass = true,
+                stemBalance = 0.0f
+            )
+            assertEquals(totalFrames, written)
+
+            val instrInfo = com.example.engine.OpenSourceAudioProcessor.parseWavDataInfo(instrWav)
+            val vocalInfo = com.example.engine.OpenSourceAudioProcessor.parseWavDataInfo(vocalWav)
+            assertEquals(totalFrames, instrInfo.frameCount)
+            assertEquals(totalFrames, vocalInfo.frameCount)
+
+            val (instrL, instrR) = com.example.engine.OpenSourceAudioProcessor.readWavStereoFramesStreaming(instrWav)
+            val (vocalL, _) = com.example.engine.OpenSourceAudioProcessor.readWavStereoFramesStreaming(vocalWav)
+            assertEquals(totalFrames, instrL.size)
+            assertEquals(totalFrames, vocalL.size)
+
+            var instrEnergy = 0.0
+            var vocalEnergy = 0.0
+            for (i in 4096 until (totalFrames - 4096)) {
+                instrEnergy += (instrL[i] * instrL[i] + instrR[i] * instrR[i])
+                vocalEnergy += (vocalL[i] * vocalL[i])
+            }
+            assertTrue("Streaming instrumental should keep stereo side energy", instrEnergy > 20.0)
+            assertTrue("Streaming vocal should isolate centered vocal energy", vocalEnergy > 20.0)
+
+            val sessionDir = java.io.File(tempDir, "session").apply { mkdirs() }
+            val sessInstr = java.io.File(sessionDir, "instr.wav").also { instrWav.copyTo(it, overwrite = true) }
+            val sessVocal = java.io.File(sessionDir, "vocal.wav").also { vocalWav.copyTo(it, overwrite = true) }
+            val session = com.example.engine.InteractiveStemsSession(
+                sourceTitle = "Test Track",
+                sampleRate = sr,
+                instrWavFile = sessInstr,
+                vocalWavFile = sessVocal,
+                instrDataOffset = com.example.engine.OpenSourceAudioProcessor.parseWavDataInfo(sessInstr).dataOffset,
+                vocalDataOffset = com.example.engine.OpenSourceAudioProcessor.parseWavDataInfo(sessVocal).dataOffset,
+                frameCount = totalFrames,
+                sessionDir = sessionDir
+            )
+            assertTrue(session.isValid())
+
+            val outDir = java.io.File(tempDir, "export")
+            val exported = kotlinx.coroutines.runBlocking {
+                com.example.engine.OpenSourceAudioProcessor.exportInteractiveSessionMix(
+                    session = session,
+                    outputDir = outDir,
+                    fileNameBase = "Vocal Cut Export",
+                    balance = 1.0f
+                )
+            }.getOrThrow()
+            assertTrue(exported.exists())
+            assertEquals(totalFrames, com.example.engine.OpenSourceAudioProcessor.parseWavDataInfo(exported).frameCount)
+
+            session.releaseFiles()
+            assertFalse(sessionDir.exists())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }
+
 
