@@ -125,6 +125,7 @@ import com.example.ui.SearchSurfaceMode
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.LiquidGradientButton
 import com.example.ui.components.PlatformBadge
+import com.example.ui.components.StemBalanceMixerPanel
 import com.example.ui.lStr
 import com.example.ui.theme.LocalLiquidExtras
 import kotlin.math.roundToInt
@@ -238,6 +239,7 @@ fun CaptureScreen(
     onPostProcessModeChange: (AudioPostProcessMode) -> Unit,
     onVocalCutStrengthChange: (Float) -> Unit,
     onPreserveBassToggle: (Boolean) -> Unit,
+    onStemBalanceChange: (Float) -> Unit,
     onMidiInstrumentChange: (MidiInstrumentPreset) -> Unit,
     onMidiSensitivityChange: (Float) -> Unit,
     onLiveStreamToggle: (Boolean) -> Unit,
@@ -537,6 +539,7 @@ fun CaptureScreen(
                                     onSelectMode = onPostProcessModeChange,
                                     onVocalCutStrengthChange = onVocalCutStrengthChange,
                                     onPreserveBassToggle = onPreserveBassToggle,
+                                    onStemBalanceChange = onStemBalanceChange,
                                     onMidiInstrumentChange = onMidiInstrumentChange,
                                     onMidiSensitivityChange = onMidiSensitivityChange
                                 )
@@ -741,6 +744,7 @@ fun CaptureScreen(
                     onPostProcessModeChange = onPostProcessModeChange,
                     onVocalCutStrengthChange = onVocalCutStrengthChange,
                     onPreserveBassToggle = onPreserveBassToggle,
+                    onStemBalanceChange = onStemBalanceChange,
                     onMidiInstrumentChange = onMidiInstrumentChange,
                     onMidiSensitivityChange = onMidiSensitivityChange,
                     onLiveStreamToggle = onLiveStreamToggle,
@@ -780,6 +784,7 @@ fun CaptureScreen(
             onPostProcessModeChange = onPostProcessModeChange,
             onVocalCutStrengthChange = onVocalCutStrengthChange,
             onPreserveBassToggle = onPreserveBassToggle,
+            onStemBalanceChange = onStemBalanceChange,
             onMidiInstrumentChange = onMidiInstrumentChange,
             onMidiSensitivityChange = onMidiSensitivityChange,
             onLiveStreamToggle = onLiveStreamToggle,
@@ -957,6 +962,7 @@ internal fun DownloadAddonStrip(
     onSelectMode: (AudioPostProcessMode) -> Unit,
     onVocalCutStrengthChange: (Float) -> Unit,
     onPreserveBassToggle: (Boolean) -> Unit,
+    onStemBalanceChange: (Float) -> Unit,
     onMidiInstrumentChange: (MidiInstrumentPreset) -> Unit,
     onMidiSensitivityChange: (Float) -> Unit
 ) {
@@ -1134,6 +1140,11 @@ internal fun DownloadAddonStrip(
                                 modifier = Modifier.testTag("addon_preserve_bass_switch")
                             )
                         }
+                        StemBalanceMixerPanel(
+                            balance = config.stemBalance,
+                            onBalanceChange = onStemBalanceChange,
+                            accentColor = activeAccent
+                        )
                     } else if (config.postProcessMode == AudioPostProcessMode.MIDI_CONVERT) {
                         Text(
                             text = lStr(R.string.configure_midi_instrument),
@@ -1480,6 +1491,7 @@ internal fun CodecStudioContent(
     onPostProcessModeChange: (AudioPostProcessMode) -> Unit,
     onVocalCutStrengthChange: (Float) -> Unit,
     onPreserveBassToggle: (Boolean) -> Unit,
+    onStemBalanceChange: (Float) -> Unit,
     onMidiInstrumentChange: (MidiInstrumentPreset) -> Unit,
     onMidiSensitivityChange: (Float) -> Unit,
     onLiveStreamToggle: (Boolean) -> Unit,
@@ -1587,6 +1599,7 @@ internal fun CodecStudioContent(
                 onSelectMode = onPostProcessModeChange,
                 onVocalCutStrengthChange = onVocalCutStrengthChange,
                 onPreserveBassToggle = onPreserveBassToggle,
+                onStemBalanceChange = onStemBalanceChange,
                 onMidiInstrumentChange = onMidiInstrumentChange,
                 onMidiSensitivityChange = onMidiSensitivityChange
             )

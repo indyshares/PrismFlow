@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [DownloadEntity::class, LibraryFolderEntity::class],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class FluxDatabase : RoomDatabase() {
@@ -50,6 +50,12 @@ abstract class FluxDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE downloads ADD COLUMN stemBalance REAL NOT NULL DEFAULT 1.0")
+            }
+        }
+
         fun getInstance(context: Context): FluxDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -57,7 +63,7 @@ abstract class FluxDatabase : RoomDatabase() {
                     FluxDatabase::class.java,
                     "fluxdl_database"
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { instance = it }

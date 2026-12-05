@@ -19,8 +19,16 @@ object CookieBridge {
         "https://google.com"
     )
 
+    private val cookieFlushExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+
     fun flushWebViewCookies() {
         runCatching { CookieManager.getInstance().flush() }
+    }
+
+    fun flushWebViewCookiesAsync() {
+        cookieFlushExecutor.execute {
+            runCatching { CookieManager.getInstance().flush() }
+        }
     }
 
     fun exportCookiesForUrl(context: Context, targetUrl: String, destDir: File): File? {

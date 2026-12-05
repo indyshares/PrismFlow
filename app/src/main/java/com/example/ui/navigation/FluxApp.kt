@@ -67,6 +67,7 @@ import com.example.data.db.DownloadEntity
 import com.example.data.model.MemoryPressureLevel
 import com.example.ui.FluxViewModel
 import com.example.ui.LocalAppResources
+import com.example.ui.StudioEditorTab
 import com.example.ui.components.LiquidAmbientBackdrop
 import com.example.ui.components.LiquidFloatingNavBar
 import com.example.ui.components.LiquidNavItem
@@ -126,6 +127,7 @@ fun FluxApp(viewModel: FluxViewModel) {
     val isExpandingPlaylist by viewModel.isExpandingPlaylist.collectAsStateWithLifecycle()
     val queueViewMode by viewModel.queueViewMode.collectAsStateWithLifecycle()
     val studioEditorState by viewModel.studioEditor.collectAsStateWithLifecycle()
+    val audioLabState by viewModel.audioLab.collectAsStateWithLifecycle()
 
     val activeQueueCount = viewModel.getActiveQueueCount(queueItems)
     val runningCount = viewModel.getRunningCount(queueItems)
@@ -384,6 +386,7 @@ fun FluxApp(viewModel: FluxViewModel) {
                                             onPostProcessModeChange = viewModel::setPostProcessMode,
                                             onVocalCutStrengthChange = viewModel::setVocalCutStrength,
                                             onPreserveBassToggle = viewModel::setPreserveBass,
+                                            onStemBalanceChange = viewModel::setStemBalance,
                                             onMidiInstrumentChange = viewModel::setMidiInstrument,
                                             onMidiSensitivityChange = viewModel::setMidiSensitivity,
                                             onLiveStreamToggle = viewModel::setLiveStreamMode,
@@ -471,13 +474,18 @@ fun FluxApp(viewModel: FluxViewModel) {
                                     composable<StudioRoute> {
                                         StudioScreen(
                                             djMixerEngine = viewModel.djMixerEngine,
+                                            audioLabState = audioLabState,
                                             completedItems = completedItems,
+                                            folders = libraryFolders,
                                             onOpenDjMode = {
                                                 navController.navigate(DjMixRoute) {
                                                     launchSingleTop = true
                                                 }
                                             },
                                             onOpenEditor = { openInCutter ->
+                                                viewModel.setStudioEditorTab(
+                                                    if (openInCutter) StudioEditorTab.BATCH_CUTTER else StudioEditorTab.TIMELINE
+                                                )
                                                 navController.navigate(StudioEditorRoute(openInCutter = openInCutter)) {
                                                     launchSingleTop = true
                                                 }
@@ -493,7 +501,16 @@ fun FluxApp(viewModel: FluxViewModel) {
                                                 navController.navigate(StudioEditorRoute(openInCutter = openInCutter)) {
                                                     launchSingleTop = true
                                                 }
-                                            }
+                                            },
+                                            onSelectAudioLabLibraryItem = viewModel::selectAudioLabLibraryItem,
+                                            onSelectAudioLabLocalUri = viewModel::selectAudioLabLocalUri,
+                                            onUpdateAudioLabSettings = viewModel::updateAudioLabSettings,
+                                            onPrepareAudioLabStems = { viewModel.prepareAudioLabStems(true) },
+                                            onToggleAudioLabStemPreview = viewModel::toggleAudioLabStemPreview,
+                                            onSeekAudioLabPreview = viewModel::seekAudioLabPreview,
+                                            onExportAudioLabBalancedMix = viewModel::exportAudioLabBalancedMix,
+                                            onRunAudioLabVocalCut = viewModel::runStudioAudioLabVocalCut,
+                                            onRunAudioLabMidi = viewModel::runStudioAudioLabMidi
                                         )
                                     }
 
@@ -518,6 +535,7 @@ fun FluxApp(viewModel: FluxViewModel) {
                                         DjMixScreen(
                                             djMixerEngine = viewModel.djMixerEngine,
                                             completedItems = completedItems,
+                                            folders = libraryFolders,
                                             onLoadLibraryTrack = viewModel::loadLibraryTrackToDj,
                                             onLoadLocalUri = viewModel::loadLocalUriToDj,
                                             onExitDjMode = { navController.popBackStack() }
@@ -529,15 +547,31 @@ fun FluxApp(viewModel: FluxViewModel) {
                                         StudioEditorScreen(
                                             state = studioEditorState,
                                             completedItems = completedItems,
+                                            folders = libraryFolders,
                                             initialCutterMode = isCutter,
                                             onSelectTab = viewModel::setStudioEditorTab,
                                             onLoadLibraryItem = viewModel::loadLibraryItemIntoEditor,
                                             onLoadLocalUri = viewModel::loadLocalUriIntoEditor,
                                             onSelectClip = viewModel::selectTimelineClip,
+                                            onMoveClipOrder = viewModel::moveTimelineClipOrder,
                                             onUndoTimeline = viewModel::undoTimelineEdit,
                                             onSplitAtPlayhead = viewModel::splitSelectedOrPlayheadClip,
                                             onDeleteSelectedClip = viewModel::deleteSelectedTimelineClip,
                                             onUpdateSelectedClip = viewModel::updateSelectedClip,
+                                            onAddLibraryAudioLayer = viewModel::addLibraryAudioLayer,
+                                            onAddLocalAudioLayer = viewModel::addLocalAudioLayer,
+                                            onSelectAudioLayer = viewModel::selectAudioLayer,
+                                            onMoveAudioLayerStart = viewModel::moveAudioLayerStart,
+                                            onMoveAudioLayerOrder = viewModel::moveAudioLayerOrder,
+                                            onUpdateAudioLayer = viewModel::updateSelectedAudioLayer,
+                                            onSplitAudioLayer = viewModel::splitSelectedAudioLayer,
+                                            onDeleteAudioLayer = viewModel::deleteSelectedAudioLayer,
+                                            onAddTextLayer = viewModel::addTextLayer,
+                                            onSelectTextLayer = viewModel::selectTextLayer,
+                                            onUpdateTextLayer = viewModel::updateSelectedTextLayer,
+                                            onMoveTextWindow = viewModel::moveTextLayerWindow,
+                                            onMoveTextCanvas = viewModel::moveTextLayerCanvasPosition,
+                                            onDeleteTextLayer = viewModel::deleteSelectedTextLayer,
                                             onAspectRatioChange = viewModel::setEditorAspectRatio,
                                             onOutputFormatChange = viewModel::setEditorOutputFormat,
                                             onRunVocalCut = viewModel::runSelectedClipVocalCut,

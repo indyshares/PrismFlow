@@ -30,15 +30,19 @@ import com.example.data.model.VideoCodecPref
 import com.example.data.model.VideoContainer
 import com.example.data.model.sanitizeMediaFileName
 import com.example.data.settings.EngineSettings
+import com.example.engine.AudioLayer
 import com.example.engine.CutterSegment
 import com.example.engine.DeckId
 import com.example.engine.DjMixerEngine
 import com.example.engine.EditorAspectRatio
 import com.example.engine.EditorOutputFormat
 import com.example.engine.EditorVideoFilter
+import com.example.engine.InteractiveStemsSession
+import com.example.engine.LiveStemPreviewPlayer
 import com.example.engine.MediaEditorEngine
 import com.example.engine.MidiInstrumentPreset
 import com.example.engine.OpenSourceAudioProcessor
+import com.example.engine.TextLayer
 import com.example.engine.TimelineClip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -61,6 +65,30 @@ enum class StudioEditorTab {
     BATCH_CUTTER
 }
 
+data class TimelineSnapshot(
+    val clips: List<TimelineClip>,
+    val audioLayers: List<AudioLayer>,
+    val textLayers: List<TextLayer>
+)
+
+data class StudioAudioLabUiState(
+    val sourceTitle: String = "",
+    val sourcePathOrUri: String? = null,
+    val isSourceVideo: Boolean = false,
+    val vocalCutStrength: Float = 0.92f,
+    val preserveBass: Boolean = true,
+    val stemBalance: Float = 0.0f,
+    val hasPreparedStems: Boolean = false,
+    val isPreviewPlaying: Boolean = false,
+    val previewPositionMs: Long = 0L,
+    val previewDurationMs: Long = 0L,
+    val midiInstrument: MidiInstrumentPreset = MidiInstrumentPreset.PIANO,
+    val midiSensitivity: Float = 0.65f,
+    val isProcessing: Boolean = false,
+    val progress: Float = 0f,
+    val statusText: String = ""
+)
+
 data class StudioEditorUiState(
     val activeTab: StudioEditorTab = StudioEditorTab.TIMELINE,
     val isLoadingMedia: Boolean = false,
@@ -72,9 +100,13 @@ data class StudioEditorUiState(
     val waveformPeaks: List<Float> = emptyList(),
     val clips: List<TimelineClip> = emptyList(),
     val selectedClipId: String? = null,
+    val audioLayers: List<AudioLayer> = emptyList(),
+    val selectedAudioLayerId: String? = null,
+    val textLayers: List<TextLayer> = emptyList(),
+    val selectedTextLayerId: String? = null,
     val aspectRatio: EditorAspectRatio = EditorAspectRatio.ORIGINAL,
     val outputFormat: EditorOutputFormat = EditorOutputFormat.AUTO_SOURCE,
-    val undoStack: List<List<TimelineClip>> = emptyList(),
+    val undoStack: List<TimelineSnapshot> = emptyList(),
     val cutterSegments: List<CutterSegment> = emptyList(),
     val cutterFolderName: String = "",
     val cutterOutputFormat: EditorOutputFormat = EditorOutputFormat.AUTO_SOURCE,
@@ -129,6 +161,7 @@ data class CaptureConfigState(
     val postProcessMode: AudioPostProcessMode = AudioPostProcessMode.NONE,
     val vocalCutStrength: Float = 0.92f,
     val preserveBass: Boolean = true,
+    val stemBalance: Float = 1.0f,
     val midiInstrument: MidiInstrumentPreset = MidiInstrumentPreset.PIANO,
     val midiSensitivity: Float = 0.65f,
     val liveStreamMode: Boolean = false,
@@ -228,8 +261,15 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
     private val _studioEditor = MutableStateFlow(StudioEditorUiState())
     val studioEditor: StateFlow<StudioEditorUiState> = _studioEditor.asStateFlow()
 
+    private val _audioLab = MutableStateFlow(StudioAudioLabUiState())
+    val audioLab: StateFlow<StudioAudioLabUiState> = _audioLab.asStateFlow()
+
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
+
+    private val stemPreviewPlayer = LiveStemPreviewPlayer()
+    private var activeStemsSession: InteractiveStemsSession? = null
+    private var preparedStemsSignature: String? = null
 
     init {
         viewModelScope.launch {
@@ -479,6 +519,7 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
                 postProcessMode = cfg.postProcessMode,
                 vocalCutStrength = cfg.vocalCutStrength,
                 preserveBass = cfg.preserveBass,
+                stemBalance = cfg.stemBalance,
                 midiInstrumentName = cfg.midiInstrument.name,
                 midiSensitivity = cfg.midiSensitivity
             )
@@ -535,6 +576,7 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
                 postProcessMode = cfg.postProcessMode,
                 vocalCutStrength = cfg.vocalCutStrength,
                 preserveBass = cfg.preserveBass,
+                stemBalance = cfg.stemBalance,
                 midiInstrumentName = cfg.midiInstrument.name,
                 midiSensitivity = cfg.midiSensitivity
             )
@@ -710,6 +752,13 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun setStemBalance(balance: Float) {
+        _captureConfig.value = _captureConfig.value.copy(
+            stemBalance = balance.coerceIn(-1f, 1f),
+            useCustomConfig = true
+        )
+    }
+
     fun setMidiInstrument(instrument: MidiInstrumentPreset) {
         _captureConfig.value = _captureConfig.value.copy(
             midiInstrument = instrument,
@@ -774,6 +823,7 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
             postProcessMode = cfg.postProcessMode,
             vocalCutStrength = cfg.vocalCutStrength,
             preserveBass = cfg.preserveBass,
+            stemBalance = cfg.stemBalance,
             midiInstrumentName = cfg.midiInstrument.name,
             midiSensitivity = cfg.midiSensitivity
         )
@@ -823,6 +873,7 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
                         postProcessMode = cfg.postProcessMode,
                         vocalCutStrength = cfg.vocalCutStrength,
                         preserveBass = cfg.preserveBass,
+                        stemBalance = cfg.stemBalance,
                         midiInstrumentName = cfg.midiInstrument.name,
                         midiSensitivity = cfg.midiSensitivity
                     )
@@ -1055,7 +1106,7 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
     fun getRunningCount(items: List<DownloadEntity>): Int =
         items.count { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.ANALYZING || it.status == DownloadStatus.REMUXING }
 
-    // ---- CapCut-Style Studio Editor & Batch Cutter ----
+    // ---- PrismCut Studio Editor & Prism Batch Cutter ----
 
     fun setStudioEditorTab(tab: StudioEditorTab) {
         _studioEditor.value = _studioEditor.value.copy(activeTab = tab)
@@ -1128,9 +1179,11 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
                 val updatedClips = cur.clips + newClip
                 _studioEditor.value = cur.copy(
                     isLoadingMedia = false,
-                    undoStack = (cur.undoStack + listOf(cur.clips)).takeLast(12),
+                    undoStack = (cur.undoStack + TimelineSnapshot(cur.clips, cur.audioLayers, cur.textLayers)).takeLast(15),
                     clips = updatedClips,
-                    selectedClipId = newClip.id
+                    selectedClipId = newClip.id,
+                    selectedAudioLayerId = null,
+                    selectedTextLayerId = null
                 )
             } else {
                 val cleanBase = sanitizeMediaFileName(title, fallback = "Mix")
@@ -1152,6 +1205,10 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
                     waveformPeaks = peaks,
                     clips = listOf(newClip),
                     selectedClipId = newClip.id,
+                    audioLayers = emptyList(),
+                    selectedAudioLayerId = null,
+                    textLayers = emptyList(),
+                    selectedTextLayerId = null,
                     undoStack = emptyList(),
                     cutterSegments = listOf(initialSegment),
                     cutterFolderName = cleanBase,
@@ -1161,17 +1218,36 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun StudioEditorUiState.snapshot(): TimelineSnapshot =
+        TimelineSnapshot(clips = clips, audioLayers = audioLayers, textLayers = textLayers)
+
     fun selectTimelineClip(clipId: String) {
-        _studioEditor.value = _studioEditor.value.copy(selectedClipId = clipId)
+        _studioEditor.value = _studioEditor.value.copy(
+            selectedClipId = clipId,
+            selectedAudioLayerId = null,
+            selectedTextLayerId = null
+        )
     }
 
-    private fun pushTimelineEdit(newClips: List<TimelineClip>, nextSelectedId: String? = null) {
+    private fun pushTimelineEdit(
+        newClips: List<TimelineClip> = _studioEditor.value.clips,
+        newAudioLayers: List<AudioLayer> = _studioEditor.value.audioLayers,
+        newTextLayers: List<TextLayer> = _studioEditor.value.textLayers,
+        nextSelectedClipId: String? = _studioEditor.value.selectedClipId,
+        nextSelectedAudioId: String? = _studioEditor.value.selectedAudioLayerId,
+        nextSelectedTextId: String? = _studioEditor.value.selectedTextLayerId,
+        recordUndo: Boolean = true
+    ) {
         val cur = _studioEditor.value
+        val nextUndo = if (recordUndo) (cur.undoStack + cur.snapshot()).takeLast(15) else cur.undoStack
         _studioEditor.value = cur.copy(
-            undoStack = (cur.undoStack + listOf(cur.clips)).takeLast(15),
+            undoStack = nextUndo,
             clips = newClips,
-            selectedClipId = nextSelectedId ?: cur.selectedClipId?.takeIf { id -> newClips.any { it.id == id } }
-                ?: newClips.firstOrNull()?.id
+            audioLayers = newAudioLayers,
+            textLayers = newTextLayers,
+            selectedClipId = nextSelectedClipId?.takeIf { id -> newClips.any { it.id == id } } ?: newClips.firstOrNull()?.id,
+            selectedAudioLayerId = nextSelectedAudioId?.takeIf { id -> newAudioLayers.any { it.id == id } },
+            selectedTextLayerId = nextSelectedTextId?.takeIf { id -> newTextLayers.any { it.id == id } }
         )
     }
 
@@ -1179,10 +1255,22 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
         val cur = _studioEditor.value
         val prev = cur.undoStack.lastOrNull() ?: return
         _studioEditor.value = cur.copy(
-            clips = prev,
+            clips = prev.clips,
+            audioLayers = prev.audioLayers,
+            textLayers = prev.textLayers,
             undoStack = cur.undoStack.dropLast(1),
-            selectedClipId = prev.firstOrNull()?.id
+            selectedClipId = prev.clips.firstOrNull()?.id,
+            selectedAudioLayerId = prev.audioLayers.firstOrNull()?.id,
+            selectedTextLayerId = null
         )
+    }
+
+    fun moveTimelineClipOrder(clipId: String, delta: Int) {
+        val cur = _studioEditor.value
+        val next = MediaEditorEngine.moveTimelineClip(cur.clips, clipId, delta)
+        if (next != cur.clips) {
+            pushTimelineEdit(newClips = next, nextSelectedClipId = clipId)
+        }
     }
 
     fun splitSelectedOrPlayheadClip(playheadTimelineMs: Long) {
@@ -1203,7 +1291,7 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
         val chosen = targetClip ?: return
         val splitResult = MediaEditorEngine.splitTimelineClip(cur.clips, chosen.id, offsetInClip)
         if (splitResult != cur.clips) {
-            pushTimelineEdit(splitResult)
+            pushTimelineEdit(newClips = splitResult, nextSelectedClipId = chosen.id)
             _snackbarEvents.tryEmit(lMsg(R.string.editor_split_done))
         } else {
             _snackbarEvents.tryEmit(lMsg(R.string.editor_split_too_short))
@@ -1218,14 +1306,157 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
         }
         val targetId = cur.selectedClipId ?: return
         val next = cur.clips.filterNot { it.id == targetId }
-        pushTimelineEdit(next, next.firstOrNull()?.id)
+        pushTimelineEdit(newClips = next, nextSelectedClipId = next.firstOrNull()?.id)
     }
 
     fun updateSelectedClip(transform: (TimelineClip) -> TimelineClip) {
         val cur = _studioEditor.value
         val targetId = cur.selectedClipId ?: cur.clips.firstOrNull()?.id ?: return
         val next = cur.clips.map { if (it.id == targetId) transform(it) else it }
-        pushTimelineEdit(next, targetId)
+        pushTimelineEdit(newClips = next, nextSelectedClipId = targetId)
+    }
+
+    // ---- Audio Overlay Layer Track ----
+
+    fun addLibraryAudioLayer(entity: DownloadEntity, atTimelineMs: Long) {
+        val src = entity.outputFilePath?.takeIf { File(it).exists() } ?: entity.publicUriString ?: return
+        addAudioLayerFromSource(src, entity.title, atTimelineMs)
+    }
+
+    fun addLocalAudioLayer(uri: Uri, atTimelineMs: Long) {
+        val title = resolveDisplayName(uri) ?: "Audio Layer"
+        addAudioLayerFromSource(uri.toString(), title, atTimelineMs)
+    }
+
+    private fun addAudioLayerFromSource(pathOrUri: String, title: String, atTimelineMs: Long) {
+        viewModelScope.launch {
+            _studioEditor.value = _studioEditor.value.copy(isLoadingMedia = true)
+            val summary = runCatching {
+                OpenSourceAudioProcessor.probeMediaSummary(app, pathOrUri, bucketCount = 60)
+            }.getOrNull()
+            val durMs = (summary?.durationMs ?: 30_000L).coerceAtLeast(1000L)
+            val layer = AudioLayer(
+                id = "aud_${System.currentTimeMillis()}_${_studioEditor.value.audioLayers.size}",
+                sourcePathOrUri = pathOrUri,
+                title = title,
+                totalSourceDurationMs = durMs,
+                timelineStartMs = atTimelineMs.coerceAtLeast(0L),
+                trimStartMs = 0L,
+                trimEndMs = durMs
+            )
+            val cur = _studioEditor.value
+            pushTimelineEdit(
+                newAudioLayers = cur.audioLayers + layer,
+                nextSelectedAudioId = layer.id,
+                nextSelectedTextId = null
+            )
+            _studioEditor.value = _studioEditor.value.copy(isLoadingMedia = false)
+            _snackbarEvents.tryEmit(lMsg(R.string.editor_audio_layer_added, title.take(28)))
+        }
+    }
+
+    fun selectAudioLayer(layerId: String?) {
+        _studioEditor.value = _studioEditor.value.copy(
+            selectedAudioLayerId = layerId,
+            selectedTextLayerId = if (layerId != null) null else _studioEditor.value.selectedTextLayerId
+        )
+    }
+
+    fun moveAudioLayerStart(layerId: String, newStartMs: Long, recordUndo: Boolean = false) {
+        val cur = _studioEditor.value
+        val totalDur = MediaEditorEngine.totalTimelineDurationMs(cur.clips, cur.audioLayers, cur.textLayers)
+        val next = MediaEditorEngine.moveAudioLayerStart(cur.audioLayers, layerId, newStartMs, totalDur)
+        pushTimelineEdit(newAudioLayers = next, nextSelectedAudioId = layerId, recordUndo = recordUndo)
+    }
+
+    fun moveAudioLayerOrder(layerId: String, delta: Int) {
+        val cur = _studioEditor.value
+        val next = MediaEditorEngine.moveAudioLayerOrder(cur.audioLayers, layerId, delta)
+        if (next != cur.audioLayers) {
+            pushTimelineEdit(newAudioLayers = next, nextSelectedAudioId = layerId)
+        }
+    }
+
+    fun updateSelectedAudioLayer(transform: (AudioLayer) -> AudioLayer) {
+        val cur = _studioEditor.value
+        val targetId = cur.selectedAudioLayerId ?: cur.audioLayers.firstOrNull()?.id ?: return
+        val next = cur.audioLayers.map { if (it.id == targetId) transform(it) else it }
+        pushTimelineEdit(newAudioLayers = next, nextSelectedAudioId = targetId)
+    }
+
+    fun splitSelectedAudioLayer(playheadTimelineMs: Long) {
+        val cur = _studioEditor.value
+        val targetId = cur.selectedAudioLayerId ?: cur.audioLayers.firstOrNull()?.id ?: return
+        val next = MediaEditorEngine.splitAudioLayer(cur.audioLayers, targetId, playheadTimelineMs)
+        if (next != cur.audioLayers) {
+            pushTimelineEdit(newAudioLayers = next, nextSelectedAudioId = targetId)
+            _snackbarEvents.tryEmit(lMsg(R.string.editor_split_done))
+        } else {
+            _snackbarEvents.tryEmit(lMsg(R.string.editor_split_too_short))
+        }
+    }
+
+    fun deleteSelectedAudioLayer() {
+        val cur = _studioEditor.value
+        val targetId = cur.selectedAudioLayerId ?: return
+        val next = cur.audioLayers.filterNot { it.id == targetId }
+        pushTimelineEdit(newAudioLayers = next, nextSelectedAudioId = next.firstOrNull()?.id)
+    }
+
+    // ---- Text / Caption Overlay Layer Track ----
+
+    fun addTextLayer(text: String, atTimelineMs: Long) {
+        val clean = text.trim()
+        if (clean.isBlank()) return
+        val cur = _studioEditor.value
+        val totalDur = MediaEditorEngine.totalTimelineDurationMs(cur.clips, cur.audioLayers, cur.textLayers)
+        val start = atTimelineMs.coerceIn(0L, (totalDur - 500L).coerceAtLeast(0L))
+        val end = (start + 4000L).coerceAtMost(maxOf(totalDur, start + 1500L))
+        val layer = TextLayer(
+            id = "txt_${System.currentTimeMillis()}_${cur.textLayers.size}",
+            text = clean,
+            timelineStartMs = start,
+            timelineEndMs = end
+        )
+        pushTimelineEdit(
+            newTextLayers = cur.textLayers + layer,
+            nextSelectedTextId = layer.id,
+            nextSelectedAudioId = null
+        )
+    }
+
+    fun selectTextLayer(layerId: String?) {
+        _studioEditor.value = _studioEditor.value.copy(
+            selectedTextLayerId = layerId,
+            selectedAudioLayerId = if (layerId != null) null else _studioEditor.value.selectedAudioLayerId
+        )
+    }
+
+    fun updateSelectedTextLayer(transform: (TextLayer) -> TextLayer) {
+        val cur = _studioEditor.value
+        val targetId = cur.selectedTextLayerId ?: cur.textLayers.firstOrNull()?.id ?: return
+        val next = cur.textLayers.map { if (it.id == targetId) transform(it) else it }
+        pushTimelineEdit(newTextLayers = next, nextSelectedTextId = targetId)
+    }
+
+    fun moveTextLayerWindow(layerId: String, newStartMs: Long, recordUndo: Boolean = false) {
+        val cur = _studioEditor.value
+        val maxMs = MediaEditorEngine.totalTimelineDurationMs(cur.clips, cur.audioLayers, cur.textLayers)
+        val next = MediaEditorEngine.moveTextLayerWindow(cur.textLayers, layerId, newStartMs, maxMs)
+        pushTimelineEdit(newTextLayers = next, nextSelectedTextId = layerId, recordUndo = recordUndo)
+    }
+
+    fun moveTextLayerCanvasPosition(layerId: String, normX: Float, normY: Float) {
+        val cur = _studioEditor.value
+        val next = MediaEditorEngine.moveTextLayerCanvasPosition(cur.textLayers, layerId, normX, normY)
+        pushTimelineEdit(newTextLayers = next, nextSelectedTextId = layerId, recordUndo = false)
+    }
+
+    fun deleteSelectedTextLayer() {
+        val cur = _studioEditor.value
+        val targetId = cur.selectedTextLayerId ?: return
+        val next = cur.textLayers.filterNot { it.id == targetId }
+        pushTimelineEdit(newTextLayers = next, nextSelectedTextId = next.firstOrNull()?.id)
     }
 
     fun setEditorAspectRatio(ratio: EditorAspectRatio) {
@@ -1295,7 +1526,6 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
                                 codecSummary = "Vocal Cut • WAV"
                             )
                         )
-                        // Also swap the clip source to the Vocal Cut instrumental right on the timeline
                         val updatedClips = _studioEditor.value.clips.map { c ->
                             if (c.id == clip.id) {
                                 c.copy(
@@ -1341,6 +1571,8 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
                 aspectRatio = cur.aspectRatio,
                 outputFormat = cur.outputFormat,
                 outputTitle = finalTitle,
+                audioLayers = cur.audioLayers,
+                textLayers = cur.textLayers,
                 onProgress = { p, msg ->
                     _studioEditor.value = _studioEditor.value.copy(
                         exportProgress = p,
@@ -1360,12 +1592,16 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                     val studioFolderId = ensureRootLibraryFolder("Studio")
-                    val totalDurSec = (cur.clips.sumOf { it.effectiveDurationMs } / 1000L).coerceAtLeast(1L)
+                    val totalDurSec = (MediaEditorEngine.totalTimelineDurationMs(
+                        cur.clips,
+                        cur.audioLayers,
+                        cur.textLayers
+                    ) / 1000L).coerceAtLeast(1L)
                     dao.insert(
                         DownloadEntity(
                             url = "prismflow://studio/${System.currentTimeMillis()}",
                             title = finalTitle,
-                            uploader = "CapCut Studio",
+                            uploader = "PrismCut Studio",
                             thumbnailUrl = cur.sourceThumbnailUrl,
                             durationSec = totalDurSec,
                             modeName = if (isAudio) DownloadMode.AUDIO_ONLY.name else DownloadMode.VIDEO_AUDIO.name,
@@ -1387,6 +1623,393 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
                     _snackbarEvents.tryEmit(err.message ?: "Export failed")
                 }
             )
+        }
+    }
+
+    // ---- Studio Hub Audio Lab Actions (Vocal Cut / Split Stems / Auto-MIDI) ----
+
+    fun selectAudioLabLibraryItem(entity: DownloadEntity) {
+        val src = entity.outputFilePath?.takeIf { File(it).exists() } ?: entity.publicUriString ?: return
+        stemPreviewPlayer.release()
+        activeStemsSession = null
+        preparedStemsSignature = null
+        _audioLab.value = _audioLab.value.copy(
+            sourceTitle = entity.title,
+            sourcePathOrUri = src,
+            isSourceVideo = entity.mode != DownloadMode.AUDIO_ONLY,
+            hasPreparedStems = false,
+            isPreviewPlaying = false,
+            previewPositionMs = 0L,
+            previewDurationMs = 0L
+        )
+    }
+
+    fun selectAudioLabLocalUri(uri: Uri) {
+        val title = resolveDisplayName(uri) ?: "Local Media"
+        val mime = app.contentResolver.getType(uri).orEmpty().lowercase()
+        stemPreviewPlayer.release()
+        activeStemsSession = null
+        preparedStemsSignature = null
+        _audioLab.value = _audioLab.value.copy(
+            sourceTitle = title,
+            sourcePathOrUri = uri.toString(),
+            isSourceVideo = mime.startsWith("video/"),
+            hasPreparedStems = false,
+            isPreviewPlaying = false,
+            previewPositionMs = 0L,
+            previewDurationMs = 0L
+        )
+    }
+
+    fun updateAudioLabSettings(
+        vocalCutStrength: Float? = null,
+        preserveBass: Boolean? = null,
+        stemBalance: Float? = null,
+        midiInstrument: MidiInstrumentPreset? = null,
+        midiSensitivity: Float? = null
+    ) {
+        val cur = _audioLab.value
+        val nextStrength = vocalCutStrength?.coerceIn(0.4f, 1.0f) ?: cur.vocalCutStrength
+        val nextBass = preserveBass ?: cur.preserveBass
+        val nextBalance = stemBalance?.coerceIn(-1f, 1f) ?: cur.stemBalance
+        val dspChanged = (vocalCutStrength != null && nextStrength != cur.vocalCutStrength) ||
+            (preserveBass != null && nextBass != cur.preserveBass)
+        if (dspChanged) {
+            stemPreviewPlayer.release()
+            activeStemsSession = null
+            preparedStemsSignature = null
+        }
+        if (stemBalance != null) {
+            stemPreviewPlayer.setBalance(nextBalance)
+        }
+        _audioLab.value = cur.copy(
+            vocalCutStrength = nextStrength,
+            preserveBass = nextBass,
+            stemBalance = nextBalance,
+            hasPreparedStems = if (dspChanged) false else cur.hasPreparedStems,
+            isPreviewPlaying = if (dspChanged) false else cur.isPreviewPlaying,
+            previewPositionMs = if (dspChanged) 0L else cur.previewPositionMs,
+            midiInstrument = midiInstrument ?: cur.midiInstrument,
+            midiSensitivity = midiSensitivity?.coerceIn(0.2f, 1.0f) ?: cur.midiSensitivity
+        )
+    }
+
+    fun prepareAudioLabStems(autoPlay: Boolean = true) {
+        val cur = _audioLab.value
+        val src = cur.sourcePathOrUri ?: return
+        if (cur.isProcessing) return
+
+        val sig = "$src|${cur.vocalCutStrength}|${cur.preserveBass}"
+        if (preparedStemsSignature == sig && activeStemsSession != null) {
+            stemPreviewPlayer.setBalance(cur.stemBalance)
+            if (autoPlay) startAudioLabStemPlayback()
+            return
+        }
+
+        viewModelScope.launch {
+            stemPreviewPlayer.pause()
+            _audioLab.value = _audioLab.value.copy(
+                isProcessing = true,
+                isPreviewPlaying = false,
+                progress = 0.05f,
+                statusText = lMsg(R.string.studio_processing_start)
+            )
+            val res = OpenSourceAudioProcessor.prepareInteractiveStems(
+                context = app,
+                inputPathOrUri = src,
+                sourceTitle = cur.sourceTitle.ifBlank { "Track" },
+                vocalSuppressionStrength = cur.vocalCutStrength,
+                preserveBass = cur.preserveBass,
+                onProgress = { p, msg ->
+                    _audioLab.value = _audioLab.value.copy(progress = p, statusText = msg)
+                }
+            )
+            res.fold(
+                onSuccess = { session ->
+                    activeStemsSession = session
+                    preparedStemsSignature = sig
+                    stemPreviewPlayer.loadSession(session)
+                    stemPreviewPlayer.setBalance(_audioLab.value.stemBalance)
+                    _audioLab.value = _audioLab.value.copy(
+                        isProcessing = false,
+                        progress = 1f,
+                        hasPreparedStems = true,
+                        previewDurationMs = session.durationMs,
+                        previewPositionMs = 0L
+                    )
+                    if (autoPlay) {
+                        startAudioLabStemPlayback()
+                    }
+                },
+                onFailure = { err ->
+                    _audioLab.value = _audioLab.value.copy(isProcessing = false)
+                    _snackbarEvents.tryEmit(err.message ?: "Stem analysis failed")
+                }
+            )
+        }
+    }
+
+    private fun startAudioLabStemPlayback() {
+        if (activeStemsSession == null) return
+        stemPreviewPlayer.setBalance(_audioLab.value.stemBalance)
+        stemPreviewPlayer.play(viewModelScope) { posMs, playing ->
+            _audioLab.value = _audioLab.value.copy(
+                previewPositionMs = posMs,
+                isPreviewPlaying = playing
+            )
+        }
+    }
+
+    fun toggleAudioLabStemPreview() {
+        val cur = _audioLab.value
+        if (cur.isPreviewPlaying) {
+            stemPreviewPlayer.pause()
+            _audioLab.value = cur.copy(isPreviewPlaying = false)
+        } else if (activeStemsSession != null && cur.hasPreparedStems) {
+            startAudioLabStemPlayback()
+        } else {
+            prepareAudioLabStems(autoPlay = true)
+        }
+    }
+
+    fun seekAudioLabPreview(positionMs: Long) {
+        stemPreviewPlayer.seekToMs(positionMs)
+        _audioLab.value = _audioLab.value.copy(
+            previewPositionMs = positionMs.coerceIn(0L, _audioLab.value.previewDurationMs.coerceAtLeast(1L))
+        )
+    }
+
+    fun exportAudioLabBalancedMix() {
+        val cur = _audioLab.value
+        val src = cur.sourcePathOrUri ?: return
+        if (cur.isProcessing) return
+
+        viewModelScope.launch {
+            _audioLab.value = cur.copy(
+                isProcessing = true,
+                progress = 0.1f,
+                statusText = lMsg(R.string.stem_export_balanced)
+            )
+            val tempDir = File(app.cacheDir, "audiolab_mix_${System.currentTimeMillis()}")
+            val baseName = sanitizeMediaFileName(cur.sourceTitle, fallback = "AudioLab")
+            val tag = when {
+                cur.stemBalance <= -0.95f -> "Vocal Solo"
+                cur.stemBalance >= 0.95f -> "Vocal Cut"
+                else -> "Balance Mix"
+            }
+            val sig = "$src|${cur.vocalCutStrength}|${cur.preserveBass}"
+            val session = if (preparedStemsSignature == sig) activeStemsSession else null
+
+            val fileRes = if (session != null) {
+                OpenSourceAudioProcessor.exportInteractiveSessionMix(
+                    session = session,
+                    outputDir = tempDir,
+                    fileNameBase = "$baseName ($tag)",
+                    balance = cur.stemBalance
+                )
+            } else {
+                OpenSourceAudioProcessor.separateVocalsAndMusic(
+                    context = app,
+                    inputPathOrUri = src,
+                    outputDir = tempDir,
+                    baseName = baseName,
+                    produceInstrumental = false,
+                    produceVocal = false,
+                    vocalSuppressionStrength = cur.vocalCutStrength,
+                    preserveBass = cur.preserveBass,
+                    stemBalance = cur.stemBalance,
+                    produceBalancedMix = true,
+                    onProgress = { p, msg ->
+                        _audioLab.value = _audioLab.value.copy(progress = p, statusText = msg)
+                    }
+                ).map { res ->
+                    res.balancedMixFile ?: throw IllegalStateException("Balanced mix export failed")
+                }
+            }
+
+            fileRes.fold(
+                onSuccess = { outFile ->
+                    val mixTitle = "${cur.sourceTitle} ($tag)"
+                    val exported = withContext(Dispatchers.IO) {
+                        exporter.exportToDownloads(outFile, mixTitle, "Studio")
+                    }
+                    val studioFolderId = ensureRootLibraryFolder("Studio")
+                    dao.insert(
+                        DownloadEntity(
+                            url = "prismflow://audiolab/mix/${System.currentTimeMillis()}",
+                            title = mixTitle,
+                            uploader = "Audio Lab",
+                            modeName = DownloadMode.AUDIO_ONLY.name,
+                            audioContainerName = AudioContainer.WAV.name,
+                            folderId = studioFolderId,
+                            statusName = DownloadStatus.COMPLETED.name,
+                            progressPercent = 100f,
+                            statusLine = "Audio Lab • $tag",
+                            outputFilePath = exported.localFilePath,
+                            publicUriString = exported.publicUriString,
+                            fileSizeBytes = exported.fileSizeBytes,
+                            codecSummary = "$tag • WAV"
+                        )
+                    )
+                    _audioLab.value = _audioLab.value.copy(isProcessing = false, progress = 1f)
+                    _snackbarEvents.tryEmit(lMsg(R.string.msg_studio_export_done, mixTitle.take(28)))
+                },
+                onFailure = { err ->
+                    _audioLab.value = _audioLab.value.copy(isProcessing = false)
+                    _snackbarEvents.tryEmit(err.message ?: "Balanced mix failed")
+                }
+            )
+            runCatching { tempDir.deleteRecursively() }
+        }
+    }
+
+    fun runStudioAudioLabVocalCut(splitStems: Boolean) {
+        val cur = _audioLab.value
+        val src = cur.sourcePathOrUri ?: return
+        if (cur.isProcessing) return
+
+        viewModelScope.launch {
+            _audioLab.value = cur.copy(
+                isProcessing = true,
+                progress = 0.05f,
+                statusText = lMsg(R.string.studio_processing_start)
+            )
+            val tempDir = File(app.cacheDir, "audiolab_stems_${System.currentTimeMillis()}")
+            val baseName = sanitizeMediaFileName(cur.sourceTitle, fallback = "AudioLab")
+            val res = OpenSourceAudioProcessor.separateVocalsAndMusic(
+                context = app,
+                inputPathOrUri = src,
+                outputDir = tempDir,
+                baseName = baseName,
+                produceInstrumental = true,
+                produceVocal = splitStems,
+                vocalSuppressionStrength = cur.vocalCutStrength,
+                preserveBass = cur.preserveBass,
+                onProgress = { p, msg ->
+                    _audioLab.value = _audioLab.value.copy(progress = p, statusText = msg)
+                }
+            )
+            res.fold(
+                onSuccess = { stems ->
+                    val studioFolderId = ensureRootLibraryFolder("Studio")
+                    val now = System.currentTimeMillis()
+                    stems.instrumentalFile?.takeIf { it.exists() }?.let { instr ->
+                        val instrTitle = "${cur.sourceTitle} (Instrumental)"
+                        val exported = withContext(Dispatchers.IO) {
+                            exporter.exportToDownloads(instr, instrTitle, "Studio")
+                        }
+                        dao.insert(
+                            DownloadEntity(
+                                url = "prismflow://audiolab/instr/$now",
+                                title = instrTitle,
+                                uploader = "Audio Lab",
+                                modeName = DownloadMode.AUDIO_ONLY.name,
+                                audioContainerName = AudioContainer.WAV.name,
+                                folderId = studioFolderId,
+                                statusName = DownloadStatus.COMPLETED.name,
+                                progressPercent = 100f,
+                                statusLine = "Audio Lab • Vocal Cut",
+                                outputFilePath = exported.localFilePath,
+                                publicUriString = exported.publicUriString,
+                                fileSizeBytes = exported.fileSizeBytes,
+                                codecSummary = "Vocal Cut • WAV"
+                            )
+                        )
+                    }
+                    stems.vocalFile?.takeIf { it.exists() }?.let { vocal ->
+                        val vocTitle = "${cur.sourceTitle} (Vocals)"
+                        val exported = withContext(Dispatchers.IO) {
+                            exporter.exportToDownloads(vocal, vocTitle, "Studio")
+                        }
+                        dao.insert(
+                            DownloadEntity(
+                                url = "prismflow://audiolab/vocal/$now",
+                                title = vocTitle,
+                                uploader = "Audio Lab",
+                                modeName = DownloadMode.AUDIO_ONLY.name,
+                                audioContainerName = AudioContainer.WAV.name,
+                                folderId = studioFolderId,
+                                statusName = DownloadStatus.COMPLETED.name,
+                                progressPercent = 100f,
+                                statusLine = "Audio Lab • Vocals",
+                                outputFilePath = exported.localFilePath,
+                                publicUriString = exported.publicUriString,
+                                fileSizeBytes = exported.fileSizeBytes,
+                                codecSummary = "Vocals Stem • WAV"
+                            )
+                        )
+                    }
+                    _audioLab.value = _audioLab.value.copy(isProcessing = false, progress = 1f)
+                    _snackbarEvents.tryEmit(
+                        lMsg(if (splitStems) R.string.msg_split_done else R.string.msg_vocal_cut_done)
+                    )
+                },
+                onFailure = { err ->
+                    _audioLab.value = _audioLab.value.copy(isProcessing = false)
+                    _snackbarEvents.tryEmit(err.message ?: "Audio Lab error")
+                }
+            )
+            runCatching { tempDir.deleteRecursively() }
+        }
+    }
+
+    fun runStudioAudioLabMidi() {
+        val cur = _audioLab.value
+        val src = cur.sourcePathOrUri ?: return
+        if (cur.isProcessing) return
+
+        viewModelScope.launch {
+            _audioLab.value = cur.copy(
+                isProcessing = true,
+                progress = 0.05f,
+                statusText = lMsg(R.string.studio_processing_start)
+            )
+            val tempDir = File(app.cacheDir, "audiolab_midi_${System.currentTimeMillis()}").apply { mkdirs() }
+            val cleanBase = sanitizeMediaFileName(cur.sourceTitle, fallback = "MidiTrack")
+            val res = OpenSourceAudioProcessor.transcribeToMidi(
+                context = app,
+                inputPathOrUri = src,
+                outputDir = tempDir,
+                baseName = cleanBase,
+                instrument = cur.midiInstrument,
+                sensitivity = cur.midiSensitivity,
+                onProgress = { p, msg ->
+                    _audioLab.value = _audioLab.value.copy(progress = p, statusText = msg)
+                }
+            )
+            res.fold(
+                onSuccess = { midiFile ->
+                    val midiTitle = "${cur.sourceTitle} (${cur.midiInstrument.label})"
+                    val exported = withContext(Dispatchers.IO) {
+                        exporter.exportToDownloads(midiFile, midiTitle, "Studio")
+                    }
+                    val studioFolderId = ensureRootLibraryFolder("Studio")
+                    dao.insert(
+                        DownloadEntity(
+                            url = "prismflow://audiolab/midi/${System.currentTimeMillis()}",
+                            title = midiTitle,
+                            uploader = "Audio Lab",
+                            modeName = DownloadMode.AUDIO_ONLY.name,
+                            audioContainerName = AudioContainer.MIDI.name,
+                            folderId = studioFolderId,
+                            statusName = DownloadStatus.COMPLETED.name,
+                            progressPercent = 100f,
+                            statusLine = "Audio Lab • SMF MIDI",
+                            outputFilePath = exported.localFilePath,
+                            publicUriString = exported.publicUriString,
+                            fileSizeBytes = exported.fileSizeBytes,
+                            codecSummary = "MIDI • ${cur.midiInstrument.label}"
+                        )
+                    )
+                    _audioLab.value = _audioLab.value.copy(isProcessing = false, progress = 1f)
+                    _snackbarEvents.tryEmit(lMsg(R.string.msg_midi_done))
+                },
+                onFailure = { err ->
+                    _audioLab.value = _audioLab.value.copy(isProcessing = false)
+                    _snackbarEvents.tryEmit(err.message ?: "MIDI conversion error")
+                }
+            )
+            runCatching { tempDir.deleteRecursively() }
         }
     }
 
@@ -1603,5 +2226,10 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
             idx++
         }
         return "$baseName ($idx)"
+    }
+
+    override fun onCleared() {
+        stemPreviewPlayer.release()
+        super.onCleared()
     }
 }

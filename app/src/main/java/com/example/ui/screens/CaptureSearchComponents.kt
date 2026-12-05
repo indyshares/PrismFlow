@@ -254,13 +254,14 @@ internal fun OnlineSearchHeaderCard(
 
 private class TouchFriendlyWebView(context: Context) : WebView(context) {
     init {
-        setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+        setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        isScrollbarFadingEnabled = true
+        scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
     }
 
     override fun onTouchEvent(event: MotionEvent?): Boolean {
         when (event?.actionMasked) {
-            MotionEvent.ACTION_DOWN,
-            MotionEvent.ACTION_MOVE -> parent?.requestDisallowInterceptTouchEvent(true)
+            MotionEvent.ACTION_DOWN -> parent?.requestDisallowInterceptTouchEvent(true)
             MotionEvent.ACTION_UP,
             MotionEvent.ACTION_CANCEL -> parent?.requestDisallowInterceptTouchEvent(false)
         }
@@ -353,6 +354,9 @@ internal fun BuiltInMediaBrowserCard(
             }
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            @Suppress("DEPRECATION")
+            settings.databaseEnabled = true
+            settings.cacheMode = WebSettings.LOAD_DEFAULT
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
             settings.builtInZoomControls = false
@@ -383,7 +387,7 @@ internal fun BuiltInMediaBrowserCard(
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = false
 
                 override fun onPageFinished(view: WebView?, url: String?) {
-                    CookieBridge.flushWebViewCookies()
+                    CookieBridge.flushWebViewCookiesAsync()
                     if (!url.isNullOrBlank()) {
                         currentOnPageChanged(url, view?.title.orEmpty())
                     }
@@ -417,7 +421,7 @@ internal fun BuiltInMediaBrowserCard(
 
     DisposableEffect(Unit) {
         onDispose {
-            CookieBridge.flushWebViewCookies()
+            CookieBridge.flushWebViewCookiesAsync()
             webView.stopLoading()
             webView.destroy()
         }
@@ -538,6 +542,18 @@ private fun injectMediaSelectionScript(webView: WebView) {
     val script = """
         (function() {
             if (!window.__prismSelectedKeys) window.__prismSelectedKeys = [];
+            if (!document.getElementById('prismflow-pick-style')) {
+                var styleEl = document.createElement('style');
+                styleEl.id = 'prismflow-pick-style';
+                styleEl.textContent =
+                    '[data-prism-host="1"]{position:relative!important;}' +
+                    '.prism-pick-btn{position:absolute;top:8px;left:8px;z-index:9999;padding:4px 10px;' +
+                    'border-radius:999px;font-size:11px;font-weight:700;cursor:pointer;' +
+                    'background:rgba(8,16,30,0.90);color:#7EE8FA;border:1.5px solid rgba(56,228,255,0.82);' +
+                    'transform:translateZ(0);will-change:transform;}' +
+                    '.prism-pick-btn.picked{background:rgba(0,224,150,0.94);color:#021A12;border:1.5px solid #9FFFE0;}';
+                (document.head || document.documentElement).appendChild(styleEl);
+            }
             function canonicalKey(u) {
                 if (!u) return '';
                 var m = u.match(/[?&]v=([A-Za-z0-9_-]{6,})/);
@@ -546,18 +562,27 @@ private fun injectMediaSelectionScript(webView: WebView) {
                 if (s && s[1]) return 'yt:' + s[1];
                 return u.split('#')[0].replace(/\/+$/, '');
             }
-            function stylePickBtn(btn, isPicked) {
-                btn.textContent = isPicked ? '✓ List' : '+ List';
-                btn.style.background = isPicked ? 'rgba(0, 224, 150, 0.92)' : 'rgba(8, 16, 30, 0.84)';
-                btn.style.color = isPicked ? '#021A12' : '#7EE8FA';
-                btn.style.border = isPicked ? '1.5px solid #9FFFE0' : '1.5px solid rgba(56, 228, 255, 0.78)';
+            function applyBtnState(btn, isPicked) {
+                if (isPicked) {
+                    if (!btn.classList.contains('picked')) btn.classList.add('picked');
+                    if (btn.textContent !== '✓ List') btn.textContent = '✓ List';
+                } else {
+                    if (btn.classList.contains('picked')) btn.classList.remove('picked');
+                    if (btn.textContent !== '+ List') btn.textContent = '+ List';
+                }
             }
             window.__prismSyncSelection = function(keys) {
                 window.__prismSelectedKeys = Array.isArray(keys) ? keys : [];
-                document.querySelectorAll('.prism-pick-btn').forEach(function(btn) {
+                var keySet = {};
+                for (var i = 0; i < window.__prismSelectedKeys.length; i++) {
+                    keySet[window.__prismSelectedKeys[i]] = true;
+                }
+                var btns = document.getElementsByClassName('prism-pick-btn');
+                for (var j = 0; j < btns.length; j++) {
+                    var btn = btns[j];
                     var k = btn.getAttribute('data-prism-key') || '';
-                    stylePickBtn(btn, window.__prismSelectedKeys.indexOf(k) >= 0);
-                });
+                    applyBtnState(btn, !!keySet[k]);
+                }
             };
             function inferTitle(card, link) {
                 var h = card.querySelector('h3, h4, .media-item-headline, #video-title, .compact-media-item-headline, .soundTitle__title');
@@ -571,41 +596,67 @@ private fun injectMediaSelectionScript(webView: WebView) {
                 if (m && m[1]) return 'https://i.ytimg.com/vi/' + m[1] + '/hqdefault.jpg';
                 return '';
             }
-            function scanCards() {
-                var anchors = document.querySelectorAll(
-                    'ytm-video-with-context-renderer a[href*="/watch"], ytm-compact-video-renderer a[href*="/watch"], ' +
-                    'ytm-rich-item-renderer a[href*="/watch"], ytm-reel-item-renderer a[href*="/shorts/"], ' +
-                    'ytm-playlist-video-renderer a[href*="/watch"], ' +
-                    'li.searchList__item a.sound__coverArt, div.sound__body a.soundTitle__title, ' +
-                    'a[href*="/video/"], a[href*="/w/"], a[href*="/details/"]'
-                );
-                anchors.forEach(function(link) {
-                    var href = link.href || '';
-                    if (!href || href.indexOf('http') !== 0) return;
-                    var host = link.closest('ytm-video-with-context-renderer, ytm-compact-video-renderer, ytm-rich-item-renderer, ytm-reel-item-renderer, ytm-playlist-video-renderer, li.searchList__item, div.sound__body, article, .video-miniature') || link.parentElement;
-                    if (!host || host.querySelector('.prism-pick-btn')) return;
-                    var pos = window.getComputedStyle(host).position;
-                    if (pos === 'static') host.style.position = 'relative';
-                    var key = canonicalKey(href);
-                    var btn = document.createElement('button');
-                    btn.type = 'button';
-                    btn.className = 'prism-pick-btn';
-                    btn.setAttribute('data-prism-key', key);
-                    btn.style.cssText = 'position:absolute;top:8px;left:8px;z-index:9999;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:700;cursor:pointer;backdrop-filter:blur(6px);box-shadow:0 2px 8px rgba(0,0,0,0.45);';
-                    stylePickBtn(btn, window.__prismSelectedKeys.indexOf(key) >= 0);
-                    function handlePick(e) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
-                        var title = inferTitle(host, link);
-                        var thumb = inferThumb(host, href);
-                        if (window.PrismFlowBridge) {
-                            window.PrismFlowBridge.toggleResult(href, title, thumb);
-                        }
+            function attachButton(host, link) {
+                if (!host || host.getAttribute('data-prism-host') === '1') return;
+                var href = link.href || '';
+                if (!href || href.indexOf('http') !== 0) return;
+                host.setAttribute('data-prism-host', '1');
+                var key = canonicalKey(href);
+                var btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'prism-pick-btn';
+                btn.setAttribute('data-prism-key', key);
+                applyBtnState(btn, window.__prismSelectedKeys.indexOf(key) >= 0);
+                btn.addEventListener('click', function(e) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                    var title = inferTitle(host, link);
+                    var thumb = inferThumb(host, href);
+                    if (window.PrismFlowBridge) {
+                        window.PrismFlowBridge.toggleResult(href, title, thumb);
                     }
-                    btn.addEventListener('click', handlePick, true);
-                    host.appendChild(btn);
-                });
+                }, true);
+                host.appendChild(btn);
+            }
+            var io = window.__prismIO || (typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver(function(entries) {
+                for (var i = 0; i < entries.length; i++) {
+                    var entry = entries[i];
+                    if (entry.isIntersecting) {
+                        var host = entry.target;
+                        io.unobserve(host);
+                        var link = host.__prismLink;
+                        if (link) attachButton(host, link);
+                    }
+                }
+            }, { rootMargin: '320px 0px' }) : null);
+            window.__prismIO = io;
+            var CARD_SELECTOR =
+                'ytm-video-with-context-renderer a[href*="/watch"]:not([data-prism-bound]), ' +
+                'ytm-compact-video-renderer a[href*="/watch"]:not([data-prism-bound]), ' +
+                'ytm-rich-item-renderer a[href*="/watch"]:not([data-prism-bound]), ' +
+                'ytm-reel-item-renderer a[href*="/shorts/"]:not([data-prism-bound]), ' +
+                'ytm-playlist-video-renderer a[href*="/watch"]:not([data-prism-bound]), ' +
+                'li.searchList__item a.sound__coverArt:not([data-prism-bound]), ' +
+                'div.sound__body a.soundTitle__title:not([data-prism-bound]), ' +
+                'a[href*="/video/"]:not([data-prism-bound]), a[href*="/w/"]:not([data-prism-bound]), a[href*="/details/"]:not([data-prism-bound])';
+            function scanCards() {
+                var anchors = document.querySelectorAll(CARD_SELECTOR);
+                for (var i = 0; i < anchors.length; i++) {
+                    var link = anchors[i];
+                    link.setAttribute('data-prism-bound', '1');
+                    var href = link.href || '';
+                    if (!href || href.indexOf('http') !== 0) continue;
+                    var host = link.closest('ytm-video-with-context-renderer, ytm-compact-video-renderer, ytm-rich-item-renderer, ytm-reel-item-renderer, ytm-playlist-video-renderer, li.searchList__item, div.sound__body, article, .video-miniature') || link.parentElement;
+                    if (!host || host.getAttribute('data-prism-host') === '1' || host.__prismQueued) continue;
+                    if (io) {
+                        host.__prismQueued = true;
+                        host.__prismLink = link;
+                        io.observe(host);
+                    } else {
+                        attachButton(host, link);
+                    }
+                }
             }
             var lastActiveUrl = '';
             function reportActiveMedia() {
@@ -614,12 +665,10 @@ private fun injectMediaSelectionScript(webView: WebView) {
                 var isWatch = /\/watch|\/shorts\/|\/live\/|\/video\/|\/w\/|\/details\//i.test(u) ||
                     (u.indexOf('soundcloud.com/') >= 0 && u.split('soundcloud.com/')[1].split('/').filter(Boolean).length >= 2);
                 if (!isWatch && !hasPlayer) {
-                    if (lastActiveUrl) {
-                        lastActiveUrl = '';
-                    }
+                    lastActiveUrl = '';
                     return;
                 }
-                if (u !== lastActiveUrl || hasPlayer) {
+                if (u !== lastActiveUrl) {
                     lastActiveUrl = u;
                     var h = document.querySelector('h2.slim-video-information-title, h1, .watch-main-col h2, .soundTitle__title span');
                     var title = (h && (h.innerText || h.textContent)) || document.title || u;
@@ -631,20 +680,30 @@ private fun injectMediaSelectionScript(webView: WebView) {
             }
             if (!window.__prismObserverAttached) {
                 window.__prismObserverAttached = true;
-                var timer = null;
+                var rafScheduled = false;
                 var schedule = function() {
-                    if (timer) return;
-                    timer = setTimeout(function() {
-                        timer = null;
+                    if (rafScheduled) return;
+                    rafScheduled = true;
+                    window.requestAnimationFrame(function() {
+                        rafScheduled = false;
                         scanCards();
                         reportActiveMedia();
-                    }, 320);
+                    });
                 };
-                new MutationObserver(schedule).observe(document.documentElement || document.body, { childList: true, subtree: true });
+                var rootTarget = document.body || document.documentElement;
+                if (rootTarget) {
+                    new MutationObserver(function(mutations) {
+                        for (var m = 0; m < mutations.length; m++) {
+                            if (mutations[m].addedNodes && mutations[m].addedNodes.length > 0) {
+                                schedule();
+                                break;
+                            }
+                        }
+                    }).observe(rootTarget, { childList: true, subtree: true });
+                }
                 document.addEventListener('play', reportActiveMedia, true);
                 window.addEventListener('popstate', schedule);
                 window.addEventListener('hashchange', schedule);
-                setInterval(function() { scanCards(); reportActiveMedia(); }, 1100);
             }
             scanCards();
             reportActiveMedia();
@@ -671,6 +730,7 @@ internal fun SearchDownloadTwoTabSheet(
     onPostProcessModeChange: (AudioPostProcessMode) -> Unit,
     onVocalCutStrengthChange: (Float) -> Unit,
     onPreserveBassToggle: (Boolean) -> Unit,
+    onStemBalanceChange: (Float) -> Unit,
     onMidiInstrumentChange: (MidiInstrumentPreset) -> Unit,
     onMidiSensitivityChange: (Float) -> Unit,
     onLiveStreamToggle: (Boolean) -> Unit,
@@ -787,6 +847,7 @@ internal fun SearchDownloadTwoTabSheet(
                         onSelectMode = onPostProcessModeChange,
                         onVocalCutStrengthChange = onVocalCutStrengthChange,
                         onPreserveBassToggle = onPreserveBassToggle,
+                        onStemBalanceChange = onStemBalanceChange,
                         onMidiInstrumentChange = onMidiInstrumentChange,
                         onMidiSensitivityChange = onMidiSensitivityChange
                     )
@@ -805,6 +866,7 @@ internal fun SearchDownloadTwoTabSheet(
                         onPostProcessModeChange = onPostProcessModeChange,
                         onVocalCutStrengthChange = onVocalCutStrengthChange,
                         onPreserveBassToggle = onPreserveBassToggle,
+                        onStemBalanceChange = onStemBalanceChange,
                         onMidiInstrumentChange = onMidiInstrumentChange,
                         onMidiSensitivityChange = onMidiSensitivityChange,
                         onLiveStreamToggle = onLiveStreamToggle,

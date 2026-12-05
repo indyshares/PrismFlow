@@ -258,4 +258,116 @@ class ExampleUnitTest {
         assertTrue(detected[0] in 90_000L..112_000L)
         assertTrue(detected[1] in 190_000L..215_000L)
     }
+
+    @Test
+    fun multiTrackTimelineSupportsClipMoveAudioLayerSplitAndTextClamp() {
+        val c1 = com.example.engine.TimelineClip(
+            id = "c1",
+            sourcePathOrUri = "/tmp/a.mp4",
+            title = "Clip A",
+            isVideo = true,
+            totalSourceDurationMs = 10_000L
+        )
+        val c2 = com.example.engine.TimelineClip(
+            id = "c2",
+            sourcePathOrUri = "/tmp/b.mp4",
+            title = "Clip B",
+            isVideo = true,
+            totalSourceDurationMs = 12_000L,
+            speed = 2.0f
+        )
+        val movedClips = com.example.engine.MediaEditorEngine.moveTimelineClip(listOf(c1, c2), "c2", -1)
+        assertEquals(listOf("c2", "c1"), movedClips.map { it.id })
+
+        // Playback slice at 7_000ms falls inside second clip (c1), offset 1_000ms after c2's 6_000ms
+        val slice = com.example.engine.MediaEditorEngine.resolveTimelinePlaybackSlice(movedClips, 7_000L)
+        assertEquals("c1", slice?.clip?.id)
+        assertEquals(1_000L, slice?.sourcePositionMs)
+
+        val audio = com.example.engine.AudioLayer(
+            id = "aud1",
+            sourcePathOrUri = "/tmp/bgm.mp3",
+            title = "BGM",
+            totalSourceDurationMs = 20_000L,
+            timelineStartMs = 2_000L
+        )
+        val movedAudio = com.example.engine.MediaEditorEngine.moveAudioLayerStart(listOf(audio), "aud1", 5_000L, maxTimelineMs = 25_000L)
+        assertEquals(5_000L, movedAudio.first().timelineStartMs)
+        val splitAudio = com.example.engine.MediaEditorEngine.splitAudioLayer(movedAudio, "aud1", 12_000L)
+        assertEquals(2, splitAudio.size)
+        assertEquals(7_000L, splitAudio[0].effectiveDurationMs)
+        assertEquals(12_000L, splitAudio[1].timelineStartMs)
+
+        val txt = com.example.engine.TextLayer(
+            id = "t1",
+            text = "PrismFlow",
+            timelineStartMs = 1_000L,
+            timelineEndMs = 4_500L
+        )
+        val movedCanvas = com.example.engine.MediaEditorEngine.moveTextLayerCanvasPosition(listOf(txt), "t1", 1.5f, -0.5f)
+        assertEquals(0.92f, movedCanvas.first().normX, 0.001f)
+        assertEquals(0.10f, movedCanvas.first().normY, 0.001f)
+
+        val totalDur = com.example.engine.MediaEditorEngine.totalTimelineDurationMs(
+            clips = movedClips,
+            audioLayers = splitAudio,
+            textLayers = movedCanvas
+        )
+        assertEquals(25_000L, totalDur)
+    }
+
+    @Test
+    fun stemBalanceGainsAndMixingIsolateVocalsAndMusic() {
+        val (vSolo, mMuted) = com.example.engine.OpenSourceAudioProcessor.computeStemGains(-1.0f)
+        assertEquals(1.0f, vSolo, 0.0001f)
+        assertEquals(0.0f, mMuted, 0.0001f)
+
+        val (vMidL, mMidL) = com.example.engine.OpenSourceAudioProcessor.computeStemGains(-0.4f)
+        assertEquals(1.0f, vMidL, 0.0001f)
+        assertEquals(0.6f, mMidL, 0.0001f)
+
+        val (vBal, mBal) = com.example.engine.OpenSourceAudioProcessor.computeStemGains(0.0f)
+        assertEquals(1.0f, vBal, 0.0001f)
+        assertEquals(1.0f, mBal, 0.0001f)
+
+        val (vMidR, mMidR) = com.example.engine.OpenSourceAudioProcessor.computeStemGains(0.5f)
+        assertEquals(0.5f, vMidR, 0.0001f)
+        assertEquals(1.0f, mMidR, 0.0001f)
+
+        val (vMuted, mSolo) = com.example.engine.OpenSourceAudioProcessor.computeStemGains(1.0f)
+        assertEquals(0.0f, vMuted, 0.0001f)
+        assertEquals(1.0f, mSolo, 0.0001f)
+
+        val instrL = floatArrayOf(0.4f, -0.4f, 0.4f)
+        val instrR = floatArrayOf(-0.4f, 0.4f, -0.4f)
+        val vocalL = floatArrayOf(0.5f, 0.5f, 0.5f)
+        val vocalR = floatArrayOf(0.5f, 0.5f, 0.5f)
+
+        val (vocalOnlyL, vocalOnlyR) = com.example.engine.OpenSourceAudioProcessor.mixStemsWithBalance(
+            instrL, instrR, vocalL, vocalR, balance = -1.0f
+        )
+        assertEquals(0.5f, vocalOnlyL[0], 0.001f)
+        assertEquals(0.5f, vocalOnlyR[0], 0.001f)
+
+        val (musicOnlyL, musicOnlyR) = com.example.engine.OpenSourceAudioProcessor.mixStemsWithBalance(
+            instrL, instrR, vocalL, vocalR, balance = 1.0f
+        )
+        assertEquals(0.4f, musicOnlyL[0], 0.001f)
+        assertEquals(-0.4f, musicOnlyR[0], 0.001f)
+
+        val (blendL, blendR) = com.example.engine.OpenSourceAudioProcessor.mixStemsWithBalance(
+            instrL, instrR, vocalL, vocalR, balance = 0.0f
+        )
+        assertEquals(0.9f, blendL[0], 0.001f)
+        assertEquals(0.1f, blendR[0], 0.001f)
+
+        val cfg = com.example.ui.CaptureConfigState()
+        assertEquals(1.0f, cfg.stemBalance, 0.001f)
+        val spec = com.example.data.model.DownloadRequestSpec(
+            url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            stemBalance = -0.75f
+        )
+        assertEquals(-0.75f, spec.stemBalance, 0.001f)
+    }
 }
+

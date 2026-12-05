@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -12,11 +13,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -123,8 +123,17 @@ class DjMixerEngine(private val context: Context) {
     val state: StateFlow<DjMixerUiState> = _state.asStateFlow()
 
     @Volatile private var mixerRunning = false
+    @Volatile private var crossfaderVal: Float = 0.5f
+    @Volatile private var masterGainVal: Float = 0.9f
+    @Volatile private var echoWetVal: Float = 0f
+    @Volatile private var flangerWetVal: Float = 0f
+    @Volatile private var reverbWetVal: Float = 0f
+    @Volatile private var masterVuPeak: Float = 0f
+
     private var audioJob: Job? = null
     private var uiTickerJob: Job? = null
+    private var loadJobA: Job? = null
+    private var loadJobB: Job? = null
 
     // Master FX buffers
     private val echoDelayFrames = (sampleRate * 0.375).toInt() // 3/8s rhythmic echo
@@ -153,9 +162,12 @@ class DjMixerEngine(private val context: Context) {
 
     private fun internalDeck(id: DeckId) = if (id == DeckId.A) deckA else deckB
 
+    @Synchronized
     fun startEngine() {
-        if (mixerRunning) return
+        if (mixerRunning && audioJob?.isActive == true) return
         mixerRunning = true
+        audioJob?.cancel()
+        uiTickerJob?.cancel()
         audioJob = scope.launch(Dispatchers.Default) {
             runAudioRenderLoop()
         }
@@ -167,6 +179,7 @@ class DjMixerEngine(private val context: Context) {
         }
     }
 
+    @Synchronized
     fun stopEngine() {
         mixerRunning = false
         deckA.isPlaying = false
@@ -187,26 +200,25 @@ class DjMixerEngine(private val context: Context) {
         startEngine()
         val deck = internalDeck(deckId)
         deck.isPlaying = false
-        updateDeckUi(deckId) {
-            it.copy(title = title, subtitle = "Decoding waveform…", isLoading = true, isPlaying = false)
-        }
+        if (deckId == DeckId.A) loadJobA?.cancel() else loadJobB?.cancel()
 
-        scope.launch(Dispatchers.IO) {
+        updateDeckUi(deckId) {
+            it.copy(
+                title = title,
+                subtitle = "Decoding waveform…",
+                isLoading = true,
+                isPlaying = false
+            )
+        }
+        _state.update { it.copy(errorMessage = null) }
+
+        val job = scope.launch(Dispatchers.IO) {
             val tempWav = File.createTempFile("dj_deck_${deckId.name}_", ".wav", context.cacheDir)
             try {
                 OpenSourceAudioProcessor.decodeMediaToStereoWav(context, pathOrUri, tempWav)
-                val bytes = tempWav.readBytes()
-                if (bytes.size <= 44) throw IllegalStateException("Track contains no audio")
-                val frameCount = (bytes.size - 44) / 4
-                val sb = ByteBuffer.wrap(bytes, 44, frameCount * 4)
-                    .order(ByteOrder.LITTLE_ENDIAN)
-                    .asShortBuffer()
-                val left = FloatArray(frameCount)
-                val right = FloatArray(frameCount)
-                for (i in 0 until frameCount) {
-                    left[i] = sb.get() / 32768f
-                    right[i] = sb.get() / 32768f
-                }
+                val (left, right) = OpenSourceAudioProcessor.readWavStereoFramesStreaming(tempWav)
+                val frameCount = minOf(left.size, right.size)
+                if (frameCount <= 0) throw IllegalStateException("Track contains no decodable audio")
 
                 val peaks = computeWaveformPeaks(left, right, 96)
                 val estimatedBpm = estimateBpm(left, frameCount)
@@ -236,15 +248,19 @@ class DjMixerEngine(private val context: Context) {
                         loopBeats = 0
                     )
                 }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
             } catch (t: Throwable) {
+                Log.w("DjMixerEngine", "Track load failed for $title: ${t.message}", t)
                 updateDeckUi(deckId) {
                     it.copy(isLoading = false, subtitle = t.message ?: "Failed to load audio")
                 }
-                _state.value = _state.value.copy(errorMessage = t.message ?: "Could not load DJ track")
+                _state.update { it.copy(errorMessage = t.message ?: "Could not load DJ track") }
             } finally {
                 runCatching { tempWav.delete() }
             }
         }
+        if (deckId == DeckId.A) loadJobA = job else loadJobB = job
     }
 
     fun togglePlayPause(deckId: DeckId) {
@@ -366,23 +382,33 @@ class DjMixerEngine(private val context: Context) {
     }
 
     fun setCrossfader(value: Float) {
-        _state.value = _state.value.copy(crossfader = value.coerceIn(0f, 1f))
+        val v = value.coerceIn(0f, 1f)
+        crossfaderVal = v
+        _state.update { it.copy(crossfader = v) }
     }
 
     fun setMasterGain(value: Float) {
-        _state.value = _state.value.copy(masterGain = value.coerceIn(0f, 1f))
+        val v = value.coerceIn(0f, 1f)
+        masterGainVal = v
+        _state.update { it.copy(masterGain = v) }
     }
 
     fun setEchoWet(value: Float) {
-        _state.value = _state.value.copy(echoWet = value.coerceIn(0f, 0.75f))
+        val v = value.coerceIn(0f, 0.75f)
+        echoWetVal = v
+        _state.update { it.copy(echoWet = v) }
     }
 
     fun setFlangerWet(value: Float) {
-        _state.value = _state.value.copy(flangerWet = value.coerceIn(0f, 0.75f))
+        val v = value.coerceIn(0f, 0.75f)
+        flangerWetVal = v
+        _state.update { it.copy(flangerWet = v) }
     }
 
     fun setReverbWet(value: Float) {
-        _state.value = _state.value.copy(reverbWet = value.coerceIn(0f, 0.75f))
+        val v = value.coerceIn(0f, 0.75f)
+        reverbWetVal = v
+        _state.update { it.copy(reverbWet = v) }
     }
 
     fun triggerSamplerPad(pad: DjSamplerPad) {
@@ -393,34 +419,44 @@ class DjMixerEngine(private val context: Context) {
     }
 
     fun clearError() {
-        _state.value = _state.value.copy(errorMessage = null)
+        _state.update { it.copy(errorMessage = null) }
     }
 
     private fun runAudioRenderLoop() {
         val blockFrames = 1024
-        val minBufBytes = AudioTrack.getMinBufferSize(
+        val queriedMinBuf = AudioTrack.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_OUT_STEREO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(blockFrames * 4 * 2)
+        )
+        val minBufBytes = (if (queriedMinBuf > 0) queriedMinBuf else blockFrames * 4 * 2)
+            .coerceAtLeast(blockFrames * 4 * 2)
 
-        val audioTrack = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(sampleRate)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-                    .build()
-            )
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .setBufferSizeInBytes(minBufBytes)
-            .build()
+        val audioTrack = runCatching {
+            AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                        .build()
+                )
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .setBufferSizeInBytes(minBufBytes)
+                .build()
+        }.getOrNull()
+
+        if (audioTrack == null || audioTrack.state != AudioTrack.STATE_INITIALIZED) {
+            runCatching { audioTrack?.release() }
+            _state.update { it.copy(errorMessage = "Audio output device unavailable") }
+            return
+        }
 
         val pcmOut = ShortArray(blockFrames * 2)
         val blockOutL = FloatArray(blockFrames)
@@ -429,16 +465,15 @@ class DjMixerEngine(private val context: Context) {
         try {
             audioTrack.play()
             while (mixerRunning) {
-                val uiSnap = _state.value
-                val xf = uiSnap.crossfader
+                val xf = crossfaderVal
                 // Constant-power crossfader law
                 val xfGainA = cos(xf * (PI / 2.0)).toFloat()
                 val xfGainB = sin(xf * (PI / 2.0)).toFloat()
 
-                val masterGain = uiSnap.masterGain
-                val echoWet = uiSnap.echoWet
-                val flangerWet = uiSnap.flangerWet
-                val reverbWet = uiSnap.reverbWet
+                val masterGain = masterGainVal
+                val echoWet = echoWetVal
+                val flangerWet = flangerWetVal
+                val reverbWet = reverbWetVal
 
                 var peakA = 0f
                 var peakB = 0f
@@ -521,9 +556,11 @@ class DjMixerEngine(private val context: Context) {
 
                 deckA.vuPeak = peakA.coerceIn(0f, 1f)
                 deckB.vuPeak = peakB.coerceIn(0f, 1f)
-                _state.value = _state.value.copy(masterVu = peakMaster.coerceIn(0f, 1f))
+                masterVuPeak = peakMaster.coerceIn(0f, 1f)
                 audioTrack.write(pcmOut, 0, pcmOut.size)
             }
+        } catch (t: Throwable) {
+            Log.w("DjMixerEngine", "Audio render loop stopped: ${t.message}")
         } finally {
             runCatching { audioTrack.stop() }
             runCatching { audioTrack.release() }
@@ -616,46 +653,54 @@ class DjMixerEngine(private val context: Context) {
     }
 
     private fun publishUiSnapshot() {
-        val cur = _state.value
-        _state.value = cur.copy(
-            deckA = cur.deckA.copy(
-                isPlaying = deckA.isPlaying,
-                positionSec = deckA.playPos / sampleRate.toDouble(),
-                tempoRatio = deckA.tempoRatio,
-                volume = deckA.volume,
-                eqLow = deckA.eqLow,
-                eqMid = deckA.eqMid,
-                eqHigh = deckA.eqHigh,
-                filterSweep = deckA.filterSweep,
-                vocalCutEnabled = deckA.vocalCutEnabled,
-                loopBeats = deckA.loopBeats,
-                hotCuesSec = deckA.hotCueFrames.map { f -> f?.let { it.toDouble() / sampleRate.toDouble() } },
-                cuePointSec = deckA.cueFrame.toDouble() / sampleRate.toDouble(),
-                bpm = deckA.detectedBpm,
-                vuLevel = deckA.vuPeak
-            ),
-            deckB = cur.deckB.copy(
-                isPlaying = deckB.isPlaying,
-                positionSec = deckB.playPos / sampleRate.toDouble(),
-                tempoRatio = deckB.tempoRatio,
-                volume = deckB.volume,
-                eqLow = deckB.eqLow,
-                eqMid = deckB.eqMid,
-                eqHigh = deckB.eqHigh,
-                filterSweep = deckB.filterSweep,
-                vocalCutEnabled = deckB.vocalCutEnabled,
-                loopBeats = deckB.loopBeats,
-                hotCuesSec = deckB.hotCueFrames.map { f -> f?.let { it.toDouble() / sampleRate.toDouble() } },
-                cuePointSec = deckB.cueFrame.toDouble() / sampleRate.toDouble(),
-                bpm = deckB.detectedBpm,
-                vuLevel = deckB.vuPeak
+        _state.update { cur ->
+            cur.copy(
+                crossfader = crossfaderVal,
+                masterGain = masterGainVal,
+                echoWet = echoWetVal,
+                flangerWet = flangerWetVal,
+                reverbWet = reverbWetVal,
+                masterVu = masterVuPeak,
+                deckA = cur.deckA.copy(
+                    isPlaying = deckA.isPlaying,
+                    positionSec = deckA.playPos / sampleRate.toDouble(),
+                    tempoRatio = deckA.tempoRatio,
+                    volume = deckA.volume,
+                    eqLow = deckA.eqLow,
+                    eqMid = deckA.eqMid,
+                    eqHigh = deckA.eqHigh,
+                    filterSweep = deckA.filterSweep,
+                    vocalCutEnabled = deckA.vocalCutEnabled,
+                    loopBeats = deckA.loopBeats,
+                    hotCuesSec = deckA.hotCueFrames.map { f -> f?.let { it.toDouble() / sampleRate.toDouble() } },
+                    cuePointSec = deckA.cueFrame.toDouble() / sampleRate.toDouble(),
+                    bpm = deckA.detectedBpm,
+                    vuLevel = deckA.vuPeak
+                ),
+                deckB = cur.deckB.copy(
+                    isPlaying = deckB.isPlaying,
+                    positionSec = deckB.playPos / sampleRate.toDouble(),
+                    tempoRatio = deckB.tempoRatio,
+                    volume = deckB.volume,
+                    eqLow = deckB.eqLow,
+                    eqMid = deckB.eqMid,
+                    eqHigh = deckB.eqHigh,
+                    filterSweep = deckB.filterSweep,
+                    vocalCutEnabled = deckB.vocalCutEnabled,
+                    loopBeats = deckB.loopBeats,
+                    hotCuesSec = deckB.hotCueFrames.map { f -> f?.let { it.toDouble() / sampleRate.toDouble() } },
+                    cuePointSec = deckB.cueFrame.toDouble() / sampleRate.toDouble(),
+                    bpm = deckB.detectedBpm,
+                    vuLevel = deckB.vuPeak
+                )
             )
-        )
+        }
     }
 
-    private inline fun updateDeckUi(deckId: DeckId, transform: (DjDeckUiState) -> DjDeckUiState) {
-        val cur = _state.value
-        _state.value = if (deckId == DeckId.A) cur.copy(deckA = transform(cur.deckA)) else cur.copy(deckB = transform(cur.deckB))
+    private inline fun updateDeckUi(deckId: DeckId, crossinline transform: (DjDeckUiState) -> DjDeckUiState) {
+        _state.update { cur ->
+            if (deckId == DeckId.A) cur.copy(deckA = transform(cur.deckA)) else cur.copy(deckB = transform(cur.deckB))
+        }
     }
 
     private fun computeWaveformPeaks(left: FloatArray, right: FloatArray, bins: Int): List<Float> {

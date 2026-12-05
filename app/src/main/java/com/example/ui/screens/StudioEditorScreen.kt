@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import android.net.Uri
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
@@ -12,10 +13,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -43,10 +48,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.CallSplit
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -63,6 +72,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay5
 import androidx.compose.material.icons.rounded.Rotate90DegreesCw
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.VideoFile
@@ -94,8 +104,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -106,17 +118,20 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -127,15 +142,20 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.example.R
 import com.example.data.db.DownloadEntity
+import com.example.data.db.LibraryFolderEntity
 import com.example.data.model.DownloadMode
 import com.example.data.model.formatDuration
+import com.example.engine.AudioLayer
 import com.example.engine.CutterSegment
 import com.example.engine.EditorAspectRatio
 import com.example.engine.EditorOutputFormat
 import com.example.engine.EditorVideoFilter
+import com.example.engine.MediaEditorEngine
+import com.example.engine.TextLayer
 import com.example.engine.TimelineClip
 import com.example.ui.StudioEditorTab
 import com.example.ui.StudioEditorUiState
+import com.example.ui.components.LibraryBrowserSheetContent
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.LiquidGradientButton
 import com.example.ui.lStr
@@ -143,6 +163,8 @@ import com.example.ui.theme.LocalLiquidExtras
 import kotlinx.coroutines.delay
 import java.io.File
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private enum class TimelineToolDrawer {
     NONE,
@@ -150,8 +172,23 @@ private enum class TimelineToolDrawer {
     SPEED,
     VOLUME,
     FILTER,
-    RATIO
+    RATIO,
+    AUDIO_LAYER,
+    TEXT_LAYER
 }
+
+private enum class PickerTarget {
+    MAIN_REPLACE,
+    MAIN_APPEND,
+    AUDIO_LAYER
+}
+
+private fun toMediaUri(sourcePathOrUri: String): Uri =
+    if (sourcePathOrUri.startsWith("content://") || sourcePathOrUri.startsWith("file://")) {
+        Uri.parse(sourcePathOrUri)
+    } else {
+        Uri.fromFile(File(sourcePathOrUri))
+    }
 
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @OptIn(UnstableApi::class)
@@ -159,15 +196,31 @@ private enum class TimelineToolDrawer {
 fun StudioEditorScreen(
     state: StudioEditorUiState,
     completedItems: List<DownloadEntity>,
+    folders: List<LibraryFolderEntity> = emptyList(),
     initialCutterMode: Boolean,
     onSelectTab: (StudioEditorTab) -> Unit,
     onLoadLibraryItem: (DownloadEntity, Boolean, Boolean) -> Unit,
     onLoadLocalUri: (Uri, Boolean, Boolean) -> Unit,
     onSelectClip: (String) -> Unit,
+    onMoveClipOrder: (String, Int) -> Unit,
     onUndoTimeline: () -> Unit,
     onSplitAtPlayhead: (Long) -> Unit,
     onDeleteSelectedClip: () -> Unit,
     onUpdateSelectedClip: ((TimelineClip) -> TimelineClip) -> Unit,
+    onAddLibraryAudioLayer: (DownloadEntity, Long) -> Unit,
+    onAddLocalAudioLayer: (Uri, Long) -> Unit,
+    onSelectAudioLayer: (String?) -> Unit,
+    onMoveAudioLayerStart: (String, Long, Boolean) -> Unit,
+    onMoveAudioLayerOrder: (String, Int) -> Unit,
+    onUpdateAudioLayer: ((AudioLayer) -> AudioLayer) -> Unit,
+    onSplitAudioLayer: (Long) -> Unit,
+    onDeleteAudioLayer: () -> Unit,
+    onAddTextLayer: (String, Long) -> Unit,
+    onSelectTextLayer: (String?) -> Unit,
+    onUpdateTextLayer: ((TextLayer) -> TextLayer) -> Unit,
+    onMoveTextWindow: (String, Long, Boolean) -> Unit,
+    onMoveTextCanvas: (String, Float, Float) -> Unit,
+    onDeleteTextLayer: () -> Unit,
     onAspectRatioChange: (EditorAspectRatio) -> Unit,
     onOutputFormatChange: (EditorOutputFormat) -> Unit,
     onRunVocalCut: () -> Unit,
@@ -187,13 +240,11 @@ fun StudioEditorScreen(
     val extras = LocalLiquidExtras.current
 
     LaunchedEffect(initialCutterMode) {
-        if (state.sourcePathOrUri == null) {
-            onSelectTab(if (initialCutterMode) StudioEditorTab.BATCH_CUTTER else StudioEditorTab.TIMELINE)
-        }
+        onSelectTab(if (initialCutterMode) StudioEditorTab.BATCH_CUTTER else StudioEditorTab.TIMELINE)
     }
 
     var showSourcePickerSheet by remember { mutableStateOf(false) }
-    var appendOnPick by remember { mutableStateOf(false) }
+    var pickerTarget by remember { mutableStateOf(PickerTarget.MAIN_REPLACE) }
     var activeDrawer by rememberSaveable { mutableStateOf(TimelineToolDrawer.NONE) }
     var zoomFactor by rememberSaveable { mutableIntStateOf(1) }
     var showExportDialog by remember { mutableStateOf(false) }
@@ -202,91 +253,259 @@ fun StudioEditorScreen(
     var equalPartsInput by remember { mutableStateOf("10") }
     var editingSegment by remember { mutableStateOf<CutterSegment?>(null) }
 
-    val devicePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            onLoadLocalUri(uri, state.activeTab == StudioEditorTab.BATCH_CUTTER, appendOnPick)
-            appendOnPick = false
-        }
-    }
+    var showTextDialog by remember { mutableStateOf(false) }
+    var editingTextId by remember { mutableStateOf<String?>(null) }
+    var textDialogDraft by remember { mutableStateOf("") }
 
-    // Real Media3 ExoPlayer preview synced with playhead & filters
-    val exoPlayer = remember(context) {
-        ExoPlayer.Builder(context).build()
-    }
+    val exoPlayer = remember(context) { ExoPlayer.Builder(context).build() }
+    val audioLayerPlayers = remember { mutableStateMapOf<String, ExoPlayer>() }
+
     var isPlaying by remember { mutableStateOf(false) }
     var playheadMs by remember { mutableStateOf(0L) }
     var segmentPreviewEndMs by remember { mutableStateOf<Long?>(null) }
+    var loadedMainSource by remember { mutableStateOf<String?>(null) }
 
     val selectedClip = remember(state.clips, state.selectedClipId) {
         state.clips.firstOrNull { it.id == state.selectedClipId } ?: state.clips.firstOrNull()
     }
-    val totalTimelineMs = remember(state.clips, state.sourceDurationMs, state.activeTab) {
+    val selectedAudioLayer = remember(state.audioLayers, state.selectedAudioLayerId) {
+        state.audioLayers.firstOrNull { it.id == state.selectedAudioLayerId }
+    }
+    val selectedTextLayer = remember(state.textLayers, state.selectedTextLayerId) {
+        state.textLayers.firstOrNull { it.id == state.selectedTextLayerId }
+    }
+
+    val totalTimelineMs = remember(state.clips, state.audioLayers, state.textLayers, state.sourceDurationMs, state.activeTab) {
         if (state.activeTab == StudioEditorTab.BATCH_CUTTER) {
             state.sourceDurationMs.coerceAtLeast(1000L)
         } else {
-            state.clips.sumOf { it.effectiveDurationMs }.coerceAtLeast(state.sourceDurationMs).coerceAtLeast(1000L)
+            MediaEditorEngine.totalTimelineDurationMs(state.clips, state.audioLayers, state.textLayers)
         }
     }
 
-    val activePlaySource = remember(state.sourcePathOrUri, selectedClip?.sourcePathOrUri, state.activeTab) {
-        if (state.activeTab == StudioEditorTab.TIMELINE && selectedClip != null) {
-            selectedClip.sourcePathOrUri
+    val latestState by rememberUpdatedState(state)
+    val latestPlayheadMs by rememberUpdatedState(playheadMs)
+    val latestTotalMs by rememberUpdatedState(totalTimelineMs)
+
+    val devicePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            when (pickerTarget) {
+                PickerTarget.MAIN_REPLACE -> {
+                    onLoadLocalUri(uri, state.activeTab == StudioEditorTab.BATCH_CUTTER, false)
+                }
+                PickerTarget.MAIN_APPEND -> {
+                    onLoadLocalUri(uri, false, true)
+                }
+                PickerTarget.AUDIO_LAYER -> {
+                    onAddLocalAudioLayer(uri, playheadMs)
+                    activeDrawer = TimelineToolDrawer.AUDIO_LAYER
+                }
+            }
+        }
+    }
+
+    fun openPicker(target: PickerTarget) {
+        pickerTarget = target
+        showSourcePickerSheet = true
+    }
+
+    // Current playback slice in TIMELINE mode or full file in BATCH_CUTTER mode
+    val currentSlice = remember(state.clips, playheadMs, state.activeTab) {
+        if (state.activeTab == StudioEditorTab.TIMELINE) {
+            MediaEditorEngine.resolveTimelinePlaybackSlice(state.clips, playheadMs)
+        } else {
+            null
+        }
+    }
+
+    val activePlaySource = remember(state.sourcePathOrUri, currentSlice?.clip?.sourcePathOrUri, state.activeTab) {
+        if (state.activeTab == StudioEditorTab.TIMELINE && currentSlice != null) {
+            currentSlice.clip.sourcePathOrUri
         } else {
             state.sourcePathOrUri
         }
     }
 
-    LaunchedEffect(activePlaySource) {
-        if (!activePlaySource.isNullOrBlank()) {
-            val mediaUri = if (activePlaySource.startsWith("content://") || activePlaySource.startsWith("file://")) {
-                Uri.parse(activePlaySource)
-            } else {
-                Uri.fromFile(File(activePlaySource))
-            }
-            exoPlayer.setMediaItem(MediaItem.fromUri(mediaUri))
+    val activeClipForPreview = currentSlice?.clip ?: selectedClip
+
+    LaunchedEffect(activePlaySource, state.activeTab) {
+        if (activePlaySource.isNullOrBlank()) {
+            loadedMainSource = null
+            return@LaunchedEffect
+        }
+        if (loadedMainSource != activePlaySource) {
+            loadedMainSource = activePlaySource
+            exoPlayer.setMediaItem(MediaItem.fromUri(toMediaUri(activePlaySource)))
             exoPlayer.prepare()
-            exoPlayer.playWhenReady = false
-            isPlaying = false
-            playheadMs = 0L
+            val seekTarget = if (state.activeTab == StudioEditorTab.TIMELINE && currentSlice != null) {
+                currentSlice.sourcePositionMs
+            } else {
+                playheadMs.coerceAtLeast(0L)
+            }
+            exoPlayer.seekTo(seekTarget)
+            exoPlayer.playWhenReady = isPlaying
         }
     }
 
-    // Apply live playback speed & volume from active Timeline clip
-    LaunchedEffect(selectedClip?.speed, selectedClip?.volume, state.activeTab) {
-        if (state.activeTab == StudioEditorTab.TIMELINE && selectedClip != null) {
-            exoPlayer.setPlaybackSpeed(selectedClip.speed.coerceIn(0.25f, 4.0f))
-            exoPlayer.volume = selectedClip.volume.coerceIn(0f, 1.5f)
+    LaunchedEffect(activeClipForPreview?.speed, activeClipForPreview?.volume, state.activeTab) {
+        if (state.activeTab == StudioEditorTab.TIMELINE && activeClipForPreview != null) {
+            exoPlayer.setPlaybackSpeed(activeClipForPreview.speed.coerceIn(0.25f, 4.0f))
+            exoPlayer.volume = activeClipForPreview.volume.coerceIn(0f, 1.5f)
         } else {
             exoPlayer.setPlaybackSpeed(1.0f)
             exoPlayer.volume = 1.0f
         }
     }
 
+    // Manage ExoPlayer pool for overlay audio layers
+    LaunchedEffect(state.audioLayers.map { it.id to it.sourcePathOrUri }) {
+        val currentIds = state.audioLayers.map { it.id }.toSet()
+        val staleIds = audioLayerPlayers.keys.filter { it !in currentIds }
+        staleIds.forEach { id ->
+            audioLayerPlayers.remove(id)?.release()
+        }
+        state.audioLayers.forEach { layer ->
+            if (!audioLayerPlayers.containsKey(layer.id)) {
+                val p = ExoPlayer.Builder(context).build().apply {
+                    setMediaItem(MediaItem.fromUri(toMediaUri(layer.sourcePathOrUri)))
+                    prepare()
+                    playWhenReady = false
+                }
+                audioLayerPlayers[layer.id] = p
+            }
+        }
+    }
+
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
-            override fun onIsPlayingChanged(playing: Boolean) {
-                isPlaying = playing
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED && latestState.activeTab == StudioEditorTab.BATCH_CUTTER) {
+                    isPlaying = false
+                }
             }
         }
         exoPlayer.addListener(listener)
         onDispose {
             exoPlayer.removeListener(listener)
             exoPlayer.release()
+            audioLayerPlayers.values.forEach { it.release() }
+            audioLayerPlayers.clear()
         }
     }
 
-    LaunchedEffect(isPlaying, segmentPreviewEndMs) {
-        while (isPlaying) {
-            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-            playheadMs = pos
-            val previewEnd = segmentPreviewEndMs
-            if (previewEnd != null && pos >= previewEnd) {
-                exoPlayer.pause()
-                segmentPreviewEndMs = null
+    fun syncAudioLayersAt(posMs: Long, playing: Boolean) {
+        val st = latestState
+        if (!playing || st.activeTab != StudioEditorTab.TIMELINE) {
+            audioLayerPlayers.values.forEach { p ->
+                if (p.isPlaying) p.pause()
             }
-            delay(65L)
+            return
+        }
+        st.audioLayers.forEach { layer ->
+            val p = audioLayerPlayers[layer.id] ?: return@forEach
+            p.volume = if (layer.isMuted) 0f else layer.volume.coerceIn(0f, 1.5f)
+            p.setPlaybackSpeed(layer.speed.coerceIn(0.25f, 4.0f))
+            val inWindow = !layer.isMuted && posMs in layer.timelineStartMs until layer.timelineEndMs
+            if (inWindow) {
+                val offsetEff = (posMs - layer.timelineStartMs).coerceAtLeast(0L)
+                val expectedSrc = (layer.trimStartMs + (offsetEff * layer.speed).toLong())
+                    .coerceIn(layer.trimStartMs, layer.trimEndMs)
+                if (abs(p.currentPosition - expectedSrc) > 220L) {
+                    p.seekTo(expectedSrc)
+                }
+                if (!p.isPlaying) {
+                    p.play()
+                }
+            } else if (p.isPlaying) {
+                p.pause()
+            }
+        }
+    }
+
+    // Master playback sync loop
+    LaunchedEffect(isPlaying, state.activeTab) {
+        if (!isPlaying) {
+            exoPlayer.pause()
+            syncAudioLayersAt(latestPlayheadMs, playing = false)
+            return@LaunchedEffect
+        }
+
+        while (isPlaying) {
+            val st = latestState
+            if (st.activeTab == StudioEditorTab.BATCH_CUTTER) {
+                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                playheadMs = pos
+                val previewEnd = segmentPreviewEndMs
+                if (previewEnd != null && pos >= previewEnd) {
+                    exoPlayer.pause()
+                    isPlaying = false
+                    segmentPreviewEndMs = null
+                }
+            } else {
+                val slice = MediaEditorEngine.resolveTimelinePlaybackSlice(st.clips, latestPlayheadMs)
+                if (slice == null) {
+                    isPlaying = false
+                } else {
+                    val clip = slice.clip
+                    val speedSafe = clip.speed.coerceIn(0.25f, 4.0f)
+                    val exoPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    val globalPos = if (loadedMainSource == clip.sourcePathOrUri) {
+                        val relEff = ((exoPos - clip.trimStartMs).coerceAtLeast(0L).toDouble() / speedSafe).toLong()
+                        (slice.clipTimelineStartMs + relEff).coerceIn(slice.clipTimelineStartMs, slice.clipTimelineEndMs)
+                    } else {
+                        (latestPlayheadMs + 60L).coerceAtMost(latestTotalMs)
+                    }
+                    playheadMs = globalPos
+                    syncAudioLayersAt(globalPos, playing = true)
+
+                    val clipEnded = (loadedMainSource == clip.sourcePathOrUri && exoPos >= clip.trimEndMs - 45L) ||
+                        exoPlayer.playbackState == Player.STATE_ENDED
+                    if (clipEnded) {
+                        if (slice.clipIndex < st.clips.lastIndex) {
+                            val nextStart = slice.clipTimelineEndMs + 12L
+                            val nextSlice = MediaEditorEngine.resolveTimelinePlaybackSlice(st.clips, nextStart)
+                            playheadMs = nextStart
+                            if (nextSlice != null) {
+                                if (loadedMainSource != nextSlice.clip.sourcePathOrUri) {
+                                    loadedMainSource = nextSlice.clip.sourcePathOrUri
+                                    exoPlayer.setMediaItem(MediaItem.fromUri(toMediaUri(nextSlice.clip.sourcePathOrUri)))
+                                    exoPlayer.prepare()
+                                }
+                                exoPlayer.setPlaybackSpeed(nextSlice.clip.speed.coerceIn(0.25f, 4.0f))
+                                exoPlayer.volume = nextSlice.clip.volume.coerceIn(0f, 1.5f)
+                                exoPlayer.seekTo(nextSlice.sourcePositionMs)
+                                exoPlayer.play()
+                            }
+                        } else {
+                            // If audio or text layers extend beyond clips, stop cleanly at clip end or advance to max
+                            if (globalPos >= latestTotalMs - 80L) {
+                                exoPlayer.pause()
+                                isPlaying = false
+                                syncAudioLayersAt(latestTotalMs, playing = false)
+                            } else {
+                                exoPlayer.pause()
+                                val stepped = (latestPlayheadMs + 60L).coerceAtMost(latestTotalMs)
+                                playheadMs = stepped
+                                syncAudioLayersAt(stepped, playing = true)
+                                if (stepped >= latestTotalMs) {
+                                    isPlaying = false
+                                }
+                            }
+                        }
+                    } else if (!exoPlayer.isPlaying && exoPlayer.playbackState != Player.STATE_BUFFERING) {
+                        exoPlayer.play()
+                    }
+                }
+            }
+            delay(60L)
         }
     }
 
@@ -294,19 +513,40 @@ fun StudioEditorScreen(
         val clamped = targetMs.coerceIn(0L, totalTimelineMs)
         playheadMs = clamped
         segmentPreviewEndMs = null
-        exoPlayer.seekTo(clamped)
+        if (state.activeTab == StudioEditorTab.TIMELINE) {
+            val slice = MediaEditorEngine.resolveTimelinePlaybackSlice(state.clips, clamped)
+            if (slice != null) {
+                if (loadedMainSource != slice.clip.sourcePathOrUri) {
+                    loadedMainSource = slice.clip.sourcePathOrUri
+                    exoPlayer.setMediaItem(MediaItem.fromUri(toMediaUri(slice.clip.sourcePathOrUri)))
+                    exoPlayer.prepare()
+                }
+                exoPlayer.setPlaybackSpeed(slice.clip.speed.coerceIn(0.25f, 4.0f))
+                exoPlayer.volume = slice.clip.volume.coerceIn(0f, 1.5f)
+                exoPlayer.seekTo(slice.sourcePositionMs)
+            }
+            syncAudioLayersAt(clamped, playing = isPlaying)
+        } else {
+            exoPlayer.seekTo(clamped)
+        }
     }
 
     fun togglePlayPause() {
         if (activePlaySource.isNullOrBlank()) return
         segmentPreviewEndMs = null
-        if (exoPlayer.isPlaying) {
+        if (isPlaying) {
+            isPlaying = false
             exoPlayer.pause()
+            syncAudioLayersAt(playheadMs, playing = false)
         } else {
-            if (exoPlayer.playbackState == Player.STATE_ENDED) {
+            if (playheadMs >= totalTimelineMs - 100L) {
+                seekToMs(0L)
+            } else if (state.activeTab == StudioEditorTab.BATCH_CUTTER && exoPlayer.playbackState == Player.STATE_ENDED) {
                 exoPlayer.seekTo(0L)
             }
+            isPlaying = true
             exoPlayer.play()
+            syncAudioLayersAt(playheadMs, playing = true)
         }
     }
 
@@ -315,11 +555,14 @@ fun StudioEditorScreen(
         segmentPreviewEndMs = seg.endMs
         playheadMs = seg.startMs
         exoPlayer.seekTo(seg.startMs)
+        isPlaying = true
         exoPlayer.play()
     }
 
     BackHandler {
+        isPlaying = false
         exoPlayer.pause()
+        syncAudioLayersAt(playheadMs, playing = false)
         onExit()
     }
 
@@ -329,19 +572,18 @@ fun StudioEditorScreen(
             .background(Color(0xFF0A0D14))
             .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize()
-        ) {
-            // 1. CapCut-style Top Bar (Back | Mode Switcher | Export Pill)
+        Column(modifier = Modifier.fillMaxSize()) {
+            // 1. PrismCut Top Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 IconButton(
                     onClick = {
+                        isPlaying = false
                         exoPlayer.pause()
                         onExit()
                     },
@@ -370,7 +612,10 @@ fun StudioEditorScreen(
                             label = lStr(R.string.editor_tab_timeline),
                             selected = state.activeTab == StudioEditorTab.TIMELINE,
                             accent = extras.accentPrimary,
-                            onClick = { onSelectTab(StudioEditorTab.TIMELINE) },
+                            onClick = {
+                                isPlaying = false
+                                onSelectTab(StudioEditorTab.TIMELINE)
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("editor_tab_timeline")
@@ -379,7 +624,10 @@ fun StudioEditorScreen(
                             label = lStr(R.string.editor_tab_cutter),
                             selected = state.activeTab == StudioEditorTab.BATCH_CUTTER,
                             accent = extras.accentTertiary,
-                            onClick = { onSelectTab(StudioEditorTab.BATCH_CUTTER) },
+                            onClick = {
+                                isPlaying = false
+                                onSelectTab(StudioEditorTab.BATCH_CUTTER)
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("editor_tab_cutter")
@@ -387,7 +635,6 @@ fun StudioEditorScreen(
                     }
                 }
 
-                // Export CTA (CapCut signature bright button at top right)
                 val canExport = state.sourcePathOrUri != null && !state.isExporting
                 Surface(
                     shape = RoundedCornerShape(999.dp),
@@ -407,6 +654,7 @@ fun StudioEditorScreen(
                             }
                         )
                         .clickable(enabled = canExport) {
+                            isPlaying = false
                             exoPlayer.pause()
                             if (state.activeTab == StudioEditorTab.BATCH_CUTTER) {
                                 onExportCutterBatch()
@@ -438,7 +686,7 @@ fun StudioEditorScreen(
             }
 
             if (state.sourcePathOrUri == null && !state.isLoadingMedia) {
-                // Empty state: Pick media right away
+                // Empty state
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -487,10 +735,7 @@ fun StudioEditorScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 FilledTonalButton(
-                                    onClick = {
-                                        appendOnPick = false
-                                        showSourcePickerSheet = true
-                                    },
+                                    onClick = { openPicker(PickerTarget.MAIN_REPLACE) },
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("editor_empty_pick_library")
@@ -501,7 +746,7 @@ fun StudioEditorScreen(
                                 }
                                 OutlinedButton(
                                     onClick = {
-                                        appendOnPick = false
+                                        pickerTarget = PickerTarget.MAIN_REPLACE
                                         devicePickerLauncher.launch(arrayOf("audio/*", "video/*"))
                                     },
                                     modifier = Modifier
@@ -517,11 +762,16 @@ fun StudioEditorScreen(
                     }
                 }
             } else {
-                // 2. Preview Canvas Stage (Real Video Player or Audio Spectrum Visualizer)
+                // 2. Preview Canvas Stage with Live Draggable Text Overlays
+                val activeClipIsVideo = activeClipForPreview?.isVideo ?: state.isSourceVideo
+                val activeFilter = activeClipForPreview?.filter ?: EditorVideoFilter.NONE
+                val activeRot = activeClipForPreview?.rotationDeg ?: 0
+                val previewAspect = state.aspectRatio.ratioValue
+
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(195.dp)
+                        .height(172.dp)
                         .padding(horizontal = 12.dp)
                         .clip(RoundedCornerShape(18.dp))
                         .background(Color(0xFF05070B))
@@ -529,11 +779,7 @@ fun StudioEditorScreen(
                         .clickable { togglePlayPause() },
                     contentAlignment = Alignment.Center
                 ) {
-                    val activeFilter = selectedClip?.filter ?: EditorVideoFilter.NONE
-                    val activeRot = selectedClip?.rotationDeg ?: 0
-                    val previewAspect = state.aspectRatio.ratioValue
-
-                    val previewMod = if (previewAspect != null && state.isSourceVideo) {
+                    val previewMod = if (previewAspect != null && activeClipIsVideo) {
                         Modifier
                             .fillMaxHeight()
                             .aspectRatio(previewAspect.coerceIn(0.45f, 2.2f), matchHeightConstraintsFirst = true)
@@ -541,7 +787,7 @@ fun StudioEditorScreen(
                         Modifier.fillMaxSize()
                     }
 
-                    if (state.isSourceVideo) {
+                    if (activeClipIsVideo) {
                         Box(
                             modifier = previewMod
                                 .clip(RoundedCornerShape(12.dp))
@@ -564,7 +810,6 @@ fun StudioEditorScreen(
                                 modifier = Modifier.fillMaxSize()
                             )
 
-                            // Live visual filter overlay approximation on video frame
                             val filterTint = when (activeFilter) {
                                 EditorVideoFilter.WARM -> Color(0x28FF8A2B)
                                 EditorVideoFilter.COOL -> Color(0x2838BDF8)
@@ -583,9 +828,8 @@ fun StudioEditorScreen(
                             }
                         }
                     } else {
-                        // Sleek Audio Visualizer Preview (great for MP3 multi-song mixes!)
                         AudioPreviewVisualizerCanvas(
-                            title = state.sourceTitle,
+                            title = activeClipForPreview?.title ?: state.sourceTitle,
                             peaks = state.waveformPeaks,
                             progressFraction = (playheadMs.toFloat() / totalTimelineMs.toFloat()).coerceIn(0f, 1f),
                             isPlaying = isPlaying,
@@ -594,7 +838,66 @@ fun StudioEditorScreen(
                         )
                     }
 
-                    // Top corner badges on preview
+                    // Live Draggable Text Overlays visible at current playhead
+                    if (state.activeTab == StudioEditorTab.TIMELINE && state.textLayers.isNotEmpty()) {
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            val maxW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+                            val maxH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+                            state.textLayers.filter { playheadMs in it.timelineStartMs..it.timelineEndMs }.forEach { layer ->
+                                var pillSize by remember { mutableStateOf(IntSize.Zero) }
+                                val latestLayer by rememberUpdatedState(layer)
+                                val isSel = layer.id == state.selectedTextLayerId
+                                val xPx = (layer.normX * maxW - pillSize.width / 2f).roundToInt()
+                                    .coerceIn(0, (maxW - pillSize.width).toInt().coerceAtLeast(0))
+                                val yPx = (layer.normY * maxH - pillSize.height / 2f).roundToInt()
+                                    .coerceIn(0, (maxH - pillSize.height).toInt().coerceAtLeast(0))
+
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(layer.bgColorArgb),
+                                    border = if (isSel) BorderStroke(1.5.dp, extras.accentPrimary) else null,
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .offset { IntOffset(xPx, yPx) }
+                                        .onSizeChanged { pillSize = it }
+                                        .pointerInput(layer.id, maxW, maxH) {
+                                            var curNx = latestLayer.normX
+                                            var curNy = latestLayer.normY
+                                            detectDragGestures(
+                                                onDragStart = {
+                                                    curNx = latestLayer.normX
+                                                    curNy = latestLayer.normY
+                                                    onSelectTextLayer(latestLayer.id)
+                                                    activeDrawer = TimelineToolDrawer.TEXT_LAYER
+                                                },
+                                                onDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    curNx = (curNx + dragAmount.x / maxW).coerceIn(0.08f, 0.92f)
+                                                    curNy = (curNy + dragAmount.y / maxH).coerceIn(0.10f, 0.90f)
+                                                    onMoveTextCanvas(latestLayer.id, curNx, curNy)
+                                                }
+                                            )
+                                        }
+                                        .clickable {
+                                            onSelectTextLayer(layer.id)
+                                            activeDrawer = TimelineToolDrawer.TEXT_LAYER
+                                        }
+                                        .testTag("preview_text_${layer.id}")
+                                ) {
+                                    Text(
+                                        text = layer.text,
+                                        color = Color(layer.colorArgb),
+                                        fontSize = (14f * layer.fontScale.coerceIn(0.6f, 2.2f)).sp,
+                                        fontWeight = if (layer.bold) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 2,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Top corner badges
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopStart)
@@ -607,16 +910,16 @@ fun StudioEditorScreen(
                         if (activeFilter != EditorVideoFilter.NONE && state.activeTab == StudioEditorTab.TIMELINE) {
                             PreviewTagPill(activeFilter.label, extras.accentSecondary)
                         }
-                        if ((selectedClip?.speed ?: 1f) != 1f && state.activeTab == StudioEditorTab.TIMELINE) {
-                            PreviewTagPill("${"%.2f".format(selectedClip?.speed ?: 1f)}x", extras.accentTertiary)
+                        if ((activeClipForPreview?.speed ?: 1f) != 1f && state.activeTab == StudioEditorTab.TIMELINE) {
+                            PreviewTagPill("${"%.2f".format(activeClipForPreview?.speed ?: 1f)}x", extras.accentTertiary)
+                        }
+                        if (state.activeTab == StudioEditorTab.TIMELINE && selectedTextLayer != null) {
+                            PreviewTagPill(lStr(R.string.editor_text_drag_hint), Color.White)
                         }
                     }
 
                     IconButton(
-                        onClick = {
-                            appendOnPick = false
-                            showSourcePickerSheet = true
-                        },
+                        onClick = { openPicker(PickerTarget.MAIN_REPLACE) },
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(4.dp)
@@ -633,25 +936,25 @@ fun StudioEditorScreen(
                             shape = CircleShape,
                             color = Color.Black.copy(alpha = 0.55f),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
-                            modifier = Modifier.size(48.dp)
+                            modifier = Modifier.size(44.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.PlayArrow,
                                     contentDescription = "Play",
                                     tint = Color.White,
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier.size(26.dp)
                                 )
                             }
                         }
                     }
                 }
 
-                // 3. Transport Bar (Timecode | -5s / Play / +5s | Undo / Zoom)
+                // 3. Transport Bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                        .padding(horizontal = 14.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -659,7 +962,7 @@ fun StudioEditorScreen(
                         text = "${formatMillisPrecise(playheadMs)} / ${formatMillisPrecise(totalTimelineMs)}",
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp
+                            fontSize = 11.sp
                         ),
                         color = extras.accentPrimary
                     )
@@ -668,29 +971,30 @@ fun StudioEditorScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        IconButton(onClick = { seekToMs(playheadMs - 5_000L) }, modifier = Modifier.size(38.dp)) {
-                            Icon(Icons.Rounded.Replay5, contentDescription = "-5s", tint = Color.White, modifier = Modifier.size(20.dp))
+                        IconButton(onClick = { seekToMs(playheadMs - 5_000L) }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Rounded.Replay5, contentDescription = "-5s", tint = Color.White, modifier = Modifier.size(19.dp))
                         }
                         Surface(
                             shape = CircleShape,
                             color = extras.accentPrimary.copy(alpha = 0.22f),
                             border = BorderStroke(1.dp, extras.accentPrimary),
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(36.dp)
                                 .clip(CircleShape)
                                 .clickable { togglePlayPause() }
+                                .testTag("editor_play_pause_btn")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                     contentDescription = if (isPlaying) "Pause" else "Play",
                                     tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
-                        IconButton(onClick = { seekToMs(playheadMs + 5_000L) }, modifier = Modifier.size(38.dp)) {
-                            Icon(Icons.Rounded.Forward5, contentDescription = "+5s", tint = Color.White, modifier = Modifier.size(20.dp))
+                        IconButton(onClick = { seekToMs(playheadMs + 5_000L) }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Rounded.Forward5, contentDescription = "+5s", tint = Color.White, modifier = Modifier.size(19.dp))
                         }
                     }
 
@@ -699,15 +1003,15 @@ fun StudioEditorScreen(
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         if (state.activeTab == StudioEditorTab.TIMELINE && state.undoStack.isNotEmpty()) {
-                            IconButton(onClick = onUndoTimeline, modifier = Modifier.size(36.dp)) {
+                            IconButton(onClick = onUndoTimeline, modifier = Modifier.size(34.dp)) {
                                 Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo", tint = Color.White, modifier = Modifier.size(18.dp))
                             }
                         }
                         IconButton(
                             onClick = { zoomFactor = if (zoomFactor > 1) zoomFactor / 2 else 1 },
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.size(32.dp)
                         ) {
-                            Icon(Icons.Rounded.ZoomOut, contentDescription = "Zoom Out", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.ZoomOut, contentDescription = "Zoom Out", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(17.dp))
                         }
                         Text(
                             text = "${zoomFactor}x",
@@ -716,18 +1020,22 @@ fun StudioEditorScreen(
                         )
                         IconButton(
                             onClick = { zoomFactor = if (zoomFactor < 8) zoomFactor * 2 else 8 },
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.size(32.dp)
                         ) {
-                            Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom In", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom In", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(17.dp))
                         }
                     }
                 }
 
-                // 4. Interactive Waveform / Clip Timeline Track
-                CapCutWaveformTimeline(
+                // 4. Multi-Track Interactive Timeline (V1 Clips + A1 Audio Layers + T1 Text Layers)
+                PrismCutMultiTrackTimeline(
                     isBatchCutterMode = state.activeTab == StudioEditorTab.BATCH_CUTTER,
                     clips = state.clips,
                     selectedClipId = selectedClip?.id,
+                    audioLayers = state.audioLayers,
+                    selectedAudioLayerId = state.selectedAudioLayerId,
+                    textLayers = state.textLayers,
+                    selectedTextLayerId = state.selectedTextLayerId,
                     cutterSegments = state.cutterSegments,
                     peaks = state.waveformPeaks,
                     playheadMs = playheadMs,
@@ -737,29 +1045,74 @@ fun StudioEditorScreen(
                     accentSecondary = extras.accentSecondary,
                     accentTertiary = extras.accentTertiary,
                     onSeekMs = ::seekToMs,
-                    onSelectClip = onSelectClip,
-                    onAddClipClick = {
-                        appendOnPick = true
-                        showSourcePickerSheet = true
+                    onSelectClip = { clipId ->
+                        onSelectClip(clipId)
+                        if (activeDrawer == TimelineToolDrawer.AUDIO_LAYER || activeDrawer == TimelineToolDrawer.TEXT_LAYER) {
+                            activeDrawer = TimelineToolDrawer.NONE
+                        }
+                    },
+                    onAddClipClick = { openPicker(PickerTarget.MAIN_APPEND) },
+                    onSelectAudioLayer = { id ->
+                        onSelectAudioLayer(id)
+                        activeDrawer = TimelineToolDrawer.AUDIO_LAYER
+                    },
+                    onMoveAudioLayerStart = onMoveAudioLayerStart,
+                    onAddAudioLayerClick = { openPicker(PickerTarget.AUDIO_LAYER) },
+                    onSelectTextLayer = { id ->
+                        onSelectTextLayer(id)
+                        activeDrawer = TimelineToolDrawer.TEXT_LAYER
+                    },
+                    onMoveTextWindow = onMoveTextWindow,
+                    onAddTextLayerClick = {
+                        editingTextId = null
+                        textDialogDraft = ""
+                        showTextDialog = true
                     }
                 )
 
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
 
-                // 5. Mode-specific Lower Workspace
+                // 5. Lower Workspace (Timeline Drawers + Toolbar OR Batch Cutter)
                 if (state.activeTab == StudioEditorTab.TIMELINE) {
-                    // Contextual Tool Panel (Trim / Speed / Volume / Filter / Ratio)
-                    AnimatedVisibility(visible = activeDrawer != TimelineToolDrawer.NONE && selectedClip != null) {
-                        selectedClip?.let { clip ->
+                    AnimatedVisibility(visible = activeDrawer != TimelineToolDrawer.NONE) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 188.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
                             TimelineToolAdjustmentPanel(
                                 drawer = activeDrawer,
-                                clip = clip,
+                                clip = selectedClip,
+                                audioLayer = selectedAudioLayer,
+                                textLayer = selectedTextLayer,
                                 playheadMs = playheadMs,
+                                totalTimelineMs = totalTimelineMs,
                                 aspectRatio = state.aspectRatio,
                                 outputFormat = state.outputFormat,
                                 accent = extras.accentPrimary,
                                 accentSecondary = extras.accentSecondary,
+                                accentTertiary = extras.accentTertiary,
                                 onUpdateClip = onUpdateSelectedClip,
+                                onUpdateAudioLayer = onUpdateAudioLayer,
+                                onMoveAudioLayerStart = onMoveAudioLayerStart,
+                                onMoveAudioLayerOrder = onMoveAudioLayerOrder,
+                                onSplitAudioLayer = onSplitAudioLayer,
+                                onDeleteAudioLayer = {
+                                    onDeleteAudioLayer()
+                                    activeDrawer = TimelineToolDrawer.NONE
+                                },
+                                onUpdateTextLayer = onUpdateTextLayer,
+                                onMoveTextWindow = onMoveTextWindow,
+                                onOpenEditTextDialog = { layer ->
+                                    editingTextId = layer.id
+                                    textDialogDraft = layer.text
+                                    showTextDialog = true
+                                },
+                                onDeleteTextLayer = {
+                                    onDeleteTextLayer()
+                                    activeDrawer = TimelineToolDrawer.NONE
+                                },
                                 onAspectRatioChange = onAspectRatioChange,
                                 onOutputFormatChange = onOutputFormatChange,
                                 onSeekMs = ::seekToMs
@@ -769,7 +1122,7 @@ fun StudioEditorScreen(
 
                     Spacer(modifier = Modifier.weight(1f))
 
-                    // CapCut Signature Bottom Horizontal Toolbar
+                    // PrismCut Horizontal Tool Dock
                     Surface(
                         color = Color(0xFF101520),
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
@@ -779,17 +1132,76 @@ fun StudioEditorScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 8.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            CapCutDockToolButton(
+                            PrismCutDockToolButton(
                                 icon = Icons.AutoMirrored.Rounded.CallSplit,
                                 label = lStr(R.string.editor_tool_split),
                                 accent = extras.accentPrimary,
-                                onClick = { onSplitAtPlayhead(playheadMs) },
+                                onClick = {
+                                    if (selectedAudioLayer != null) {
+                                        onSplitAudioLayer(playheadMs)
+                                    } else {
+                                        onSplitAtPlayhead(playheadMs)
+                                    }
+                                },
                                 testTag = "tool_split_btn"
                             )
-                            CapCutDockToolButton(
+                            PrismCutDockToolButton(
+                                icon = Icons.Rounded.Add,
+                                label = lStr(R.string.editor_tool_add_clip),
+                                accent = extras.accentPrimary,
+                                onClick = { openPicker(PickerTarget.MAIN_APPEND) },
+                                testTag = "tool_add_media_btn"
+                            )
+                            PrismCutDockToolButton(
+                                icon = Icons.Rounded.AudioFile,
+                                label = lStr(R.string.editor_tool_add_audio),
+                                selected = activeDrawer == TimelineToolDrawer.AUDIO_LAYER,
+                                accent = extras.accentSecondary,
+                                onClick = { openPicker(PickerTarget.AUDIO_LAYER) },
+                                testTag = "tool_add_audio_btn"
+                            )
+                            PrismCutDockToolButton(
+                                icon = Icons.Rounded.TextFields,
+                                label = lStr(R.string.editor_tool_add_text),
+                                selected = activeDrawer == TimelineToolDrawer.TEXT_LAYER,
+                                accent = extras.accentTertiary,
+                                onClick = {
+                                    editingTextId = null
+                                    textDialogDraft = ""
+                                    showTextDialog = true
+                                },
+                                testTag = "tool_add_text_btn"
+                            )
+                            PrismCutDockToolButton(
+                                icon = Icons.Rounded.ChevronLeft,
+                                label = lStr(R.string.editor_tool_move_left),
+                                accent = Color.White,
+                                onClick = {
+                                    when {
+                                        selectedTextLayer != null -> onMoveTextWindow(selectedTextLayer.id, selectedTextLayer.timelineStartMs - 500L, true)
+                                        selectedAudioLayer != null -> onMoveAudioLayerStart(selectedAudioLayer.id, selectedAudioLayer.timelineStartMs - 500L, true)
+                                        selectedClip != null -> onMoveClipOrder(selectedClip.id, -1)
+                                    }
+                                },
+                                testTag = "tool_move_left_btn"
+                            )
+                            PrismCutDockToolButton(
+                                icon = Icons.Rounded.ChevronRight,
+                                label = lStr(R.string.editor_tool_move_right),
+                                accent = Color.White,
+                                onClick = {
+                                    when {
+                                        selectedTextLayer != null -> onMoveTextWindow(selectedTextLayer.id, selectedTextLayer.timelineStartMs + 500L, true)
+                                        selectedAudioLayer != null -> onMoveAudioLayerStart(selectedAudioLayer.id, selectedAudioLayer.timelineStartMs + 500L, true)
+                                        selectedClip != null -> onMoveClipOrder(selectedClip.id, +1)
+                                    }
+                                },
+                                testTag = "tool_move_right_btn"
+                            )
+                            PrismCutDockToolButton(
                                 icon = Icons.Rounded.ContentCut,
                                 label = lStr(R.string.editor_tool_trim),
                                 selected = activeDrawer == TimelineToolDrawer.TRIM,
@@ -798,7 +1210,7 @@ fun StudioEditorScreen(
                                     activeDrawer = if (activeDrawer == TimelineToolDrawer.TRIM) TimelineToolDrawer.NONE else TimelineToolDrawer.TRIM
                                 }
                             )
-                            CapCutDockToolButton(
+                            PrismCutDockToolButton(
                                 icon = Icons.Rounded.Speed,
                                 label = lStr(R.string.editor_tool_speed),
                                 selected = activeDrawer == TimelineToolDrawer.SPEED,
@@ -807,7 +1219,7 @@ fun StudioEditorScreen(
                                     activeDrawer = if (activeDrawer == TimelineToolDrawer.SPEED) TimelineToolDrawer.NONE else TimelineToolDrawer.SPEED
                                 }
                             )
-                            CapCutDockToolButton(
+                            PrismCutDockToolButton(
                                 icon = Icons.Rounded.Tune,
                                 label = lStr(R.string.editor_tool_volume),
                                 selected = activeDrawer == TimelineToolDrawer.VOLUME,
@@ -816,7 +1228,7 @@ fun StudioEditorScreen(
                                     activeDrawer = if (activeDrawer == TimelineToolDrawer.VOLUME) TimelineToolDrawer.NONE else TimelineToolDrawer.VOLUME
                                 }
                             )
-                            CapCutDockToolButton(
+                            PrismCutDockToolButton(
                                 icon = Icons.Rounded.AutoFixHigh,
                                 label = lStr(R.string.editor_tool_filter),
                                 selected = activeDrawer == TimelineToolDrawer.FILTER,
@@ -825,7 +1237,7 @@ fun StudioEditorScreen(
                                     activeDrawer = if (activeDrawer == TimelineToolDrawer.FILTER) TimelineToolDrawer.NONE else TimelineToolDrawer.FILTER
                                 }
                             )
-                            CapCutDockToolButton(
+                            PrismCutDockToolButton(
                                 icon = Icons.Rounded.AspectRatio,
                                 label = lStr(R.string.editor_tool_ratio),
                                 selected = activeDrawer == TimelineToolDrawer.RATIO,
@@ -834,7 +1246,7 @@ fun StudioEditorScreen(
                                     activeDrawer = if (activeDrawer == TimelineToolDrawer.RATIO) TimelineToolDrawer.NONE else TimelineToolDrawer.RATIO
                                 }
                             )
-                            CapCutDockToolButton(
+                            PrismCutDockToolButton(
                                 icon = Icons.Rounded.Rotate90DegreesCw,
                                 label = lStr(R.string.editor_tool_rotate),
                                 accent = Color.White,
@@ -842,32 +1254,35 @@ fun StudioEditorScreen(
                                     onUpdateSelectedClip { c -> c.copy(rotationDeg = (c.rotationDeg + 90) % 360) }
                                 }
                             )
-                            CapCutDockToolButton(
+                            PrismCutDockToolButton(
                                 icon = Icons.Rounded.GraphicEq,
                                 label = lStr(R.string.editor_tool_vocal_cut),
                                 accent = extras.accentSecondary,
                                 onClick = onRunVocalCut
                             )
-                            CapCutDockToolButton(
-                                icon = Icons.Rounded.Add,
-                                label = lStr(R.string.editor_tool_add_clip),
-                                accent = extras.accentPrimary,
-                                onClick = {
-                                    appendOnPick = true
-                                    showSourcePickerSheet = true
-                                }
-                            )
-                            CapCutDockToolButton(
+                            PrismCutDockToolButton(
                                 icon = Icons.Rounded.DeleteOutline,
                                 label = lStr(R.string.editor_tool_delete),
                                 accent = extras.statusError,
-                                enabled = state.clips.size > 1,
-                                onClick = onDeleteSelectedClip
+                                enabled = selectedTextLayer != null || selectedAudioLayer != null || state.clips.size > 1,
+                                onClick = {
+                                    when {
+                                        selectedTextLayer != null -> {
+                                            onDeleteTextLayer()
+                                            activeDrawer = TimelineToolDrawer.NONE
+                                        }
+                                        selectedAudioLayer != null -> {
+                                            onDeleteAudioLayer()
+                                            activeDrawer = TimelineToolDrawer.NONE
+                                        }
+                                        else -> onDeleteSelectedClip()
+                                    }
+                                }
                             )
                         }
                     }
                 } else {
-                    // BATCH CUTTER MODE: Cut long MP3/Video into N separate files -> Cutter/<Folder>
+                    // BATCH CUTTER MODE
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -875,7 +1290,6 @@ fun StudioEditorScreen(
                             .padding(horizontal = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // Quick Split Tools Row
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -924,7 +1338,6 @@ fun StudioEditorScreen(
                             }
                         }
 
-                        // Output Folder Name ("Cutter / <Folder>") + Format Chips
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -964,7 +1377,6 @@ fun StudioEditorScreen(
                             }
                         }
 
-                        // Segments List (each item = 1 output file)
                         LazyColumn(
                             modifier = Modifier
                                 .weight(1f)
@@ -978,12 +1390,8 @@ fun StudioEditorScreen(
                                     accentSecondary = extras.accentPrimary,
                                     canDelete = state.cutterSegments.size > 1,
                                     onPlaySegment = { previewSegment(seg) },
-                                    onSetStartNow = {
-                                        onUpdateCutterSegment(seg.id, seg.title, playheadMs, seg.endMs)
-                                    },
-                                    onSetEndNow = {
-                                        onUpdateCutterSegment(seg.id, seg.title, seg.startMs, playheadMs)
-                                    },
+                                    onSetStartNow = { onUpdateCutterSegment(seg.id, seg.title, playheadMs, seg.endMs) },
+                                    onSetEndNow = { onUpdateCutterSegment(seg.id, seg.title, seg.startMs, playheadMs) },
                                     onEditClick = { editingSegment = seg },
                                     onDelete = { onDeleteCutterSegment(seg.id) }
                                 )
@@ -999,6 +1407,7 @@ fun StudioEditorScreen(
                             icon = Icons.Rounded.ContentCut,
                             enabled = !state.isExporting && state.cutterSegments.isNotEmpty(),
                             onClick = {
+                                isPlaying = false
                                 exoPlayer.pause()
                                 onExportCutterBatch()
                             },
@@ -1013,7 +1422,6 @@ fun StudioEditorScreen(
             }
         }
 
-        // Export / Processing Progress Overlay
         if (state.isExporting || state.isLoadingMedia) {
             Box(
                 modifier = Modifier
@@ -1064,109 +1472,95 @@ fun StudioEditorScreen(
         }
     }
 
-    // Source Picker Modal Sheet (Library + Device Storage)
+    // Source Picker Modal Sheet (Folders + Files Browser + Fixed Header Layout)
     if (showSourcePickerSheet) {
+        val validItems = remember(completedItems) {
+            completedItems.filter {
+                val ext = it.outputFilePath?.substringAfterLast('.', "")?.lowercase().orEmpty()
+                ext != "mid" && ext != "midi"
+            }
+        }
         ModalBottomSheet(
             onDismissRequest = { showSourcePickerSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = Color(0xFF121824)
+            containerColor = extras.glassDock,
+            contentColor = MaterialTheme.colorScheme.onSurface
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = lStr(R.string.editor_pick_source),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White
-                    )
-                    FilledTonalButton(
-                        onClick = {
-                            showSourcePickerSheet = false
-                            devicePickerLauncher.launch(arrayOf("audio/*", "video/*"))
+            LibraryBrowserSheetContent(
+                title = if (pickerTarget == PickerTarget.AUDIO_LAYER) {
+                    lStr(R.string.editor_tool_add_audio)
+                } else {
+                    lStr(R.string.editor_pick_source)
+                },
+                items = validItems,
+                folders = folders,
+                deviceButtonLabel = lStr(R.string.studio_pick_device),
+                onPickFromDevice = {
+                    showSourcePickerSheet = false
+                    devicePickerLauncher.launch(arrayOf("audio/*", "video/*"))
+                },
+                onSelectItem = { item ->
+                    showSourcePickerSheet = false
+                    when (pickerTarget) {
+                        PickerTarget.MAIN_REPLACE -> {
+                            onLoadLibraryItem(item, state.activeTab == StudioEditorTab.BATCH_CUTTER, false)
                         }
-                    ) {
-                        Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(lStr(R.string.studio_pick_device))
-                    }
-                }
-
-                HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
-
-                val validItems = remember(completedItems) {
-                    completedItems.filter {
-                        val ext = it.outputFilePath?.substringAfterLast('.', "")?.lowercase().orEmpty()
-                        ext != "mid" && ext != "midi"
-                    }
-                }
-
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 380.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(validItems, key = { it.id }) { item ->
-                        val isAudio = item.mode == DownloadMode.AUDIO_ONLY
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = Color(0xFF1B2332),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    showSourcePickerSheet = false
-                                    onLoadLibraryItem(
-                                        item,
-                                        state.activeTab == StudioEditorTab.BATCH_CUTTER,
-                                        appendOnPick
-                                    )
-                                    appendOnPick = false
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isAudio) Icons.Rounded.AudioFile else Icons.Rounded.VideoFile,
-                                    contentDescription = null,
-                                    tint = if (isAudio) extras.accentSecondary else extras.accentPrimary
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = item.title,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${formatDuration(item.durationSec)} • ${item.displayCodecLabel}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White.copy(alpha = 0.65f)
-                                    )
-                                }
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = extras.accentPrimary)
-                            }
+                        PickerTarget.MAIN_APPEND -> {
+                            onLoadLibraryItem(item, false, true)
+                        }
+                        PickerTarget.AUDIO_LAYER -> {
+                            onAddLibraryAudioLayer(item, playheadMs)
+                            activeDrawer = TimelineToolDrawer.AUDIO_LAYER
                         }
                     }
                 }
-                Spacer(Modifier.height(16.dp))
-            }
+            )
         }
     }
 
-    // Export Dialog for Timeline Edit Mode
+    // Add / Edit Text Overlay Dialog
+    if (showTextDialog) {
+        AlertDialog(
+            onDismissRequest = { showTextDialog = false },
+            title = { Text(lStr(R.string.editor_text_dialog_title)) },
+            text = {
+                OutlinedTextField(
+                    value = textDialogDraft,
+                    onValueChange = { textDialogDraft = it },
+                    singleLine = false,
+                    maxLines = 3,
+                    label = { Text(lStr(R.string.editor_text_dialog_hint)) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val clean = textDialogDraft.trim()
+                        if (clean.isNotBlank()) {
+                            val targetEditId = editingTextId
+                            if (targetEditId == null) {
+                                onAddTextLayer(clean, playheadMs)
+                            } else {
+                                onSelectTextLayer(targetEditId)
+                                onUpdateTextLayer { it.copy(text = clean) }
+                            }
+                            activeDrawer = TimelineToolDrawer.TEXT_LAYER
+                        }
+                        showTextDialog = false
+                    }
+                ) {
+                    Text(lStr(R.string.lib_btn_confirm), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTextDialog = false }) {
+                    Text(lStr(R.string.lib_btn_cancel))
+                }
+            }
+        )
+    }
+
     if (showExportDialog) {
         AlertDialog(
             onDismissRequest = { showExportDialog = false },
@@ -1214,7 +1608,6 @@ fun StudioEditorScreen(
         )
     }
 
-    // Equal N Parts Dialog (e.g., split into 10 files)
     if (showEqualPartsDialog) {
         AlertDialog(
             onDismissRequest = { showEqualPartsDialog = false },
@@ -1248,7 +1641,6 @@ fun StudioEditorScreen(
         )
     }
 
-    // Rename Segment Title Dialog
     editingSegment?.let { seg ->
         var titleDraft by remember(seg.id) { mutableStateOf(seg.title) }
         AlertDialog(
@@ -1307,7 +1699,7 @@ private fun EditorModeTabPill(
             textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)
         )
     }
 }
@@ -1340,7 +1732,7 @@ private fun AudioPreviewVisualizerCanvas(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 18.dp, vertical = 14.dp),
+            .padding(horizontal = 18.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.SpaceBetween,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -1361,14 +1753,14 @@ private fun AudioPreviewVisualizerCanvas(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(86.dp)
+                .height(74.dp)
         ) {
             val count = peaks.size.coerceAtLeast(32)
             val barW = (size.width / count.toFloat())
             val activeCutoff = (progressFraction * count).toInt()
             for (i in 0 until count) {
                 val amp = if (i < peaks.size) peaks[i] else 0.3f
-                val pulseBoost = if (isPlaying && kotlin.math.abs(i - activeCutoff) < 4) 1.18f else 1f
+                val pulseBoost = if (isPlaying && abs(i - activeCutoff) < 4) 1.18f else 1f
                 val h = (amp * pulseBoost * size.height * 0.9f).coerceIn(6f, size.height)
                 val x = i * barW
                 val top = (size.height - h) / 2f
@@ -1390,7 +1782,7 @@ private fun AudioPreviewVisualizerCanvas(
         }
 
         Text(
-            text = if (isPlaying) "PLAYING AUDIO STREAM" else "TAP WAVEFORM OR CANVAS TO SCRUB / PLAY",
+            text = if (isPlaying) "PLAYING MULTI-TRACK MIX" else "TAP CANVAS OR TIMELINE TO SCRUB",
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
             color = Color.White.copy(alpha = 0.55f)
         )
@@ -1398,10 +1790,14 @@ private fun AudioPreviewVisualizerCanvas(
 }
 
 @Composable
-private fun CapCutWaveformTimeline(
+private fun PrismCutMultiTrackTimeline(
     isBatchCutterMode: Boolean,
     clips: List<TimelineClip>,
     selectedClipId: String?,
+    audioLayers: List<AudioLayer>,
+    selectedAudioLayerId: String?,
+    textLayers: List<TextLayer>,
+    selectedTextLayerId: String?,
     cutterSegments: List<CutterSegment>,
     peaks: List<Float>,
     playheadMs: Long,
@@ -1412,10 +1808,18 @@ private fun CapCutWaveformTimeline(
     accentTertiary: Color,
     onSeekMs: (Long) -> Unit,
     onSelectClip: (String) -> Unit,
-    onAddClipClick: () -> Unit
+    onAddClipClick: () -> Unit,
+    onSelectAudioLayer: (String) -> Unit,
+    onMoveAudioLayerStart: (String, Long, Boolean) -> Unit,
+    onAddAudioLayerClick: () -> Unit,
+    onSelectTextLayer: (String) -> Unit,
+    onMoveTextWindow: (String, Long, Boolean) -> Unit,
+    onAddTextLayerClick: () -> Unit
 ) {
     val scrollState = rememberScrollState()
-    val trackWidthDp = (340 * zoomFactor.coerceIn(1, 8)).dp
+    val density = LocalDensity.current
+    val trackWidthDp = (320 * zoomFactor.coerceIn(1, 8)).dp
+    val trackWidthPx = with(density) { trackWidthDp.toPx() }.coerceAtLeast(100f)
     val durSafe = totalDurationMs.coerceAtLeast(1000L)
     val playFrac = (playheadMs.toFloat() / durSafe.toFloat()).coerceIn(0f, 1f)
 
@@ -1434,10 +1838,26 @@ private fun CapCutWaveformTimeline(
                 .padding(vertical = 8.dp, horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            // Left track lane badges
+            Column(
+                modifier = Modifier
+                    .width(34.dp)
+                    .padding(end = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Spacer(Modifier.height(14.dp))
+                LaneTagBadge(label = "V1", color = accentPrimary, heightDp = if (isBatchCutterMode) 72 else 54)
+                if (!isBatchCutterMode) {
+                    LaneTagBadge(label = "A1", color = accentSecondary, heightDp = 36)
+                    LaneTagBadge(label = "T1", color = accentTertiary, heightDp = 32)
+                }
+            }
+
             Box(
                 modifier = Modifier
                     .width(trackWidthDp)
-                    .height(92.dp)
+                    .height(if (isBatchCutterMode) 92.dp else 146.dp)
                     .pointerInput(durSafe) {
                         detectTapGestures { offset ->
                             val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
@@ -1445,18 +1865,21 @@ private fun CapCutWaveformTimeline(
                         }
                     }
             ) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    // Time Ruler ticks
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    // Time Ruler
                     Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(16.dp)
+                            .height(14.dp)
                     ) {
                         val ticks = 8 * zoomFactor.coerceIn(1, 8)
                         val stepW = size.width / ticks.toFloat()
                         for (t in 0..ticks) {
                             val x = t * stepW
-                            val h = if (t % 2 == 0) size.height * 0.75f else size.height * 0.4f
+                            val h = if (t % 2 == 0) size.height * 0.78f else size.height * 0.42f
                             drawLine(
                                 color = Color.White.copy(alpha = 0.35f),
                                 start = Offset(x, size.height - h),
@@ -1466,10 +1889,7 @@ private fun CapCutWaveformTimeline(
                         }
                     }
 
-                    Spacer(Modifier.height(4.dp))
-
                     if (isBatchCutterMode) {
-                        // Waveform colored by numbered Segments
                         val segColors = listOf(accentTertiary, accentPrimary, accentSecondary, Color(0xFFFFB74D))
                         Box(
                             modifier = Modifier
@@ -1499,7 +1919,6 @@ private fun CapCutWaveformTimeline(
                                     )
                                 }
 
-                                // Draw bright cut boundary vertical markers
                                 cutterSegments.drop(1).forEach { seg ->
                                     val cutX = (seg.startMs.toFloat() / durSafe.toFloat()) * size.width
                                     drawLine(
@@ -1512,65 +1931,263 @@ private fun CapCutWaveformTimeline(
                             }
                         }
                     } else {
-                        // CapCut Clip Strip
-                        Row(
+                        // Lane V1: Main Video / Audio Clips
+                        val clipsSum = clips.sumOf { it.effectiveDurationMs }.coerceAtLeast(1L)
+                        val v1WidthRatio = (clipsSum.toFloat() / durSafe.toFloat()).coerceIn(0.15f, 1f)
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                .height(54.dp)
                         ) {
-                            clips.forEach { clip ->
-                                val weightFrac = (clip.effectiveDurationMs.toFloat() / durSafe.toFloat()).coerceAtLeast(0.08f)
-                                val isSel = clip.id == selectedClipId
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (isSel) accentPrimary.copy(alpha = 0.28f) else Color(0xFF192233),
-                                    border = BorderStroke(
-                                        width = if (isSel) 2.dp else 1.dp,
-                                        color = if (isSel) Color.White else Color.White.copy(alpha = 0.2f)
-                                    ),
-                                    modifier = Modifier
-                                        .weight(weightFrac)
-                                        .fillMaxHeight()
-                                        .clickable { onSelectClip(clip.id) }
-                                ) {
-                                    Box(modifier = Modifier.fillMaxSize()) {
-                                        Canvas(modifier = Modifier.fillMaxSize()) {
-                                            val sampleBars = 24
-                                            val step = size.width / sampleBars
-                                            for (b in 0 until sampleBars) {
-                                                val pIdx = ((b.toFloat() / sampleBars) * peaks.size).toInt().coerceIn(0, (peaks.size - 1).coerceAtLeast(0))
-                                                val amp = peaks.getOrElse(pIdx) { 0.35f }
-                                                val h = (amp * size.height * 0.6f).coerceAtLeast(4f)
-                                                drawLine(
-                                                    color = accentSecondary.copy(alpha = 0.45f),
-                                                    start = Offset(b * step + step / 2f, size.height - 4f),
-                                                    end = Offset(b * step + step / 2f, size.height - 4f - h),
-                                                    strokeWidth = (step * 0.55f).coerceAtLeast(2f)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth(v1WidthRatio)
+                                    .fillMaxHeight(),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                clips.forEach { clip ->
+                                    val weightFrac = (clip.effectiveDurationMs.toFloat() / clipsSum.toFloat()).coerceAtLeast(0.08f)
+                                    val isSel = clip.id == selectedClipId
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (isSel) accentPrimary.copy(alpha = 0.28f) else Color(0xFF192233),
+                                        border = BorderStroke(
+                                            width = if (isSel) 2.dp else 1.dp,
+                                            color = if (isSel) Color.White else Color.White.copy(alpha = 0.2f)
+                                        ),
+                                        modifier = Modifier
+                                            .weight(weightFrac)
+                                            .fillMaxHeight()
+                                            .clickable { onSelectClip(clip.id) }
+                                            .testTag("timeline_clip_${clip.id}")
+                                    ) {
+                                        Box(modifier = Modifier.fillMaxSize()) {
+                                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                                val sampleBars = 20
+                                                val step = size.width / sampleBars
+                                                for (b in 0 until sampleBars) {
+                                                    val pIdx = ((b.toFloat() / sampleBars) * peaks.size).toInt().coerceIn(0, (peaks.size - 1).coerceAtLeast(0))
+                                                    val amp = peaks.getOrElse(pIdx) { 0.35f }
+                                                    val h = (amp * size.height * 0.55f).coerceAtLeast(4f)
+                                                    drawLine(
+                                                        color = accentSecondary.copy(alpha = 0.45f),
+                                                        start = Offset(b * step + step / 2f, size.height - 4f),
+                                                        end = Offset(b * step + step / 2f, size.height - 4f - h),
+                                                        strokeWidth = (step * 0.55f).coerceAtLeast(2f)
+                                                    )
+                                                }
+                                            }
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                                                verticalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = clip.title,
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
+                                                    color = Color.White,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = buildString {
+                                                        append(formatMillisPrecise(clip.effectiveDurationMs))
+                                                        if (clip.speed != 1f) append(" • ${"%.1f".format(clip.speed)}x")
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                                    color = Color.White.copy(alpha = 0.8f),
+                                                    maxLines = 1
                                                 )
                                             }
                                         }
-                                        Column(
+                                    }
+                                }
+                            }
+                        }
+
+                        // Lane A1: Layered Audio Overlay Track (Draggable in time!)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFF121A28)),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (audioLayers.isEmpty()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clickable(onClick = onAddAudioLayerClick)
+                                        .padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, tint = accentSecondary, modifier = Modifier.size(15.dp))
+                                    Text(
+                                        text = lStr(R.string.editor_no_audio_layers),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        color = Color.White.copy(alpha = 0.55f),
+                                        maxLines = 1
+                                    )
+                                }
+                            } else {
+                                audioLayers.forEach { layer ->
+                                    val latestLayer by rememberUpdatedState(layer)
+                                    val leftPx = ((layer.timelineStartMs.toFloat() / durSafe.toFloat()) * trackWidthPx)
+                                        .roundToInt().coerceAtLeast(0)
+                                    val widthDp = ((layer.effectiveDurationMs.toFloat() / durSafe.toFloat()) * trackWidthDp.value)
+                                        .dp.coerceAtLeast(54.dp)
+                                    val isSel = layer.id == selectedAudioLayerId
+
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isSel) accentSecondary.copy(alpha = 0.34f) else accentSecondary.copy(alpha = 0.18f),
+                                        border = BorderStroke(
+                                            if (isSel) 1.5.dp else 1.dp,
+                                            if (isSel) Color.White else accentSecondary.copy(alpha = 0.65f)
+                                        ),
+                                        modifier = Modifier
+                                            .offset { IntOffset(leftPx, 0) }
+                                            .width(widthDp)
+                                            .fillMaxHeight()
+                                            .padding(vertical = 2.dp)
+                                            .pointerInput(layer.id, durSafe, trackWidthPx) {
+                                                var dragOriginMs = latestLayer.timelineStartMs
+                                                var accumPx = 0f
+                                                detectHorizontalDragGestures(
+                                                    onDragStart = {
+                                                        dragOriginMs = latestLayer.timelineStartMs
+                                                        accumPx = 0f
+                                                        onSelectAudioLayer(latestLayer.id)
+                                                    },
+                                                    onHorizontalDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        accumPx += dragAmount
+                                                        val deltaMs = ((accumPx / trackWidthPx) * durSafe).toLong()
+                                                        onMoveAudioLayerStart(latestLayer.id, dragOriginMs + deltaMs, false)
+                                                    },
+                                                    onDragEnd = {
+                                                        val deltaMs = ((accumPx / trackWidthPx) * durSafe).toLong()
+                                                        onMoveAudioLayerStart(latestLayer.id, dragOriginMs + deltaMs, true)
+                                                    }
+                                                )
+                                            }
+                                            .clickable { onSelectAudioLayer(layer.id) }
+                                            .testTag("timeline_audio_${layer.id}")
+                                    ) {
+                                        Row(
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .padding(horizontal = 6.dp, vertical = 4.dp),
-                                            verticalArrangement = Arrangement.SpaceBetween
+                                                .padding(horizontal = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
+                                            Icon(
+                                                imageVector = if (layer.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.Rounded.MusicNote,
+                                                contentDescription = null,
+                                                tint = accentSecondary,
+                                                modifier = Modifier.size(13.dp)
+                                            )
                                             Text(
-                                                text = clip.title,
+                                                text = layer.title,
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
                                                 color = Color.White,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Lane T1: Text Overlay Track (Draggable in time!)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFF121A28)),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (textLayers.isEmpty()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clickable(onClick = onAddTextLayerClick)
+                                        .padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, tint = accentTertiary, modifier = Modifier.size(15.dp))
+                                    Text(
+                                        text = lStr(R.string.editor_no_text_layers),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        color = Color.White.copy(alpha = 0.55f),
+                                        maxLines = 1
+                                    )
+                                }
+                            } else {
+                                textLayers.forEach { layer ->
+                                    val latestLayer by rememberUpdatedState(layer)
+                                    val leftPx = ((layer.timelineStartMs.toFloat() / durSafe.toFloat()) * trackWidthPx)
+                                        .roundToInt().coerceAtLeast(0)
+                                    val widthDp = ((layer.durationMs.toFloat() / durSafe.toFloat()) * trackWidthDp.value)
+                                        .dp.coerceAtLeast(48.dp)
+                                    val isSel = layer.id == selectedTextLayerId
+
+                                    Surface(
+                                        shape = RoundedCornerShape(7.dp),
+                                        color = if (isSel) accentTertiary.copy(alpha = 0.34f) else accentTertiary.copy(alpha = 0.20f),
+                                        border = BorderStroke(
+                                            if (isSel) 1.5.dp else 1.dp,
+                                            if (isSel) Color.White else accentTertiary.copy(alpha = 0.65f)
+                                        ),
+                                        modifier = Modifier
+                                            .offset { IntOffset(leftPx, 0) }
+                                            .width(widthDp)
+                                            .fillMaxHeight()
+                                            .padding(vertical = 2.dp)
+                                            .pointerInput(layer.id, durSafe, trackWidthPx) {
+                                                var dragOriginMs = latestLayer.timelineStartMs
+                                                var accumPx = 0f
+                                                detectHorizontalDragGestures(
+                                                    onDragStart = {
+                                                        dragOriginMs = latestLayer.timelineStartMs
+                                                        accumPx = 0f
+                                                        onSelectTextLayer(latestLayer.id)
+                                                    },
+                                                    onHorizontalDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        accumPx += dragAmount
+                                                        val deltaMs = ((accumPx / trackWidthPx) * durSafe).toLong()
+                                                        onMoveTextWindow(latestLayer.id, dragOriginMs + deltaMs, false)
+                                                    },
+                                                    onDragEnd = {
+                                                        val deltaMs = ((accumPx / trackWidthPx) * durSafe).toLong()
+                                                        onMoveTextWindow(latestLayer.id, dragOriginMs + deltaMs, true)
+                                                    }
+                                                )
+                                            }
+                                            .clickable { onSelectTextLayer(layer.id) }
+                                            .testTag("timeline_text_${layer.id}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(horizontal = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.TextFields, contentDescription = null, tint = accentTertiary, modifier = Modifier.size(12.dp))
                                             Text(
-                                                text = buildString {
-                                                    append(formatMillisPrecise(clip.effectiveDurationMs))
-                                                    if (clip.speed != 1f) append(" • ${"%.1f".format(clip.speed)}x")
-                                                },
-                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                                color = Color.White.copy(alpha = 0.8f),
-                                                maxLines = 1
+                                                text = layer.text,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
+                                                color = Color.White,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
@@ -1580,37 +2197,51 @@ private fun CapCutWaveformTimeline(
                     }
                 }
 
-                // Bright vertical Playhead needle
+                // Bright vertical Playhead needle across all tracks
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val x = (playFrac * size.width).coerceIn(0f, size.width)
                     drawCircle(
                         color = Color.White,
-                        radius = 6f,
-                        center = Offset(x, 8f)
+                        radius = 5.5f,
+                        center = Offset(x, 7f)
                     )
                     drawLine(
                         color = Color.White,
-                        start = Offset(x, 8f),
+                        start = Offset(x, 7f),
                         end = Offset(x, size.height),
-                        strokeWidth = 3f
+                        strokeWidth = 2.8f
                     )
                 }
             }
 
             if (!isBatchCutterMode) {
                 Spacer(Modifier.width(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = accentPrimary.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, accentPrimary.copy(alpha = 0.6f)),
-                    modifier = Modifier
-                        .size(width = 44.dp, height = 64.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onAddClipClick)
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Add, contentDescription = lStr(R.string.editor_tool_add_clip), tint = accentPrimary)
-                    }
+                    Spacer(Modifier.height(14.dp))
+                    TrackPlusMiniButton(
+                        accent = accentPrimary,
+                        contentDescription = lStr(R.string.editor_tool_add_clip),
+                        heightDp = 54,
+                        testTag = "track_add_media_btn",
+                        onClick = onAddClipClick
+                    )
+                    TrackPlusMiniButton(
+                        accent = accentSecondary,
+                        contentDescription = lStr(R.string.editor_tool_add_audio),
+                        heightDp = 36,
+                        testTag = "track_add_audio_btn",
+                        onClick = onAddAudioLayerClick
+                    )
+                    TrackPlusMiniButton(
+                        accent = accentTertiary,
+                        contentDescription = lStr(R.string.editor_tool_add_text),
+                        heightDp = 32,
+                        testTag = "track_add_text_btn",
+                        onClick = onAddTextLayerClick
+                    )
                 }
             }
         }
@@ -1618,15 +2249,72 @@ private fun CapCutWaveformTimeline(
 }
 
 @Composable
+private fun LaneTagBadge(label: String, color: Color, heightDp: Int) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = color.copy(alpha = 0.16f),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .width(32.dp)
+            .height(heightDp.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 9.sp),
+                color = color
+            )
+        }
+    }
+}
+
+@Composable
+private fun TrackPlusMiniButton(
+    accent: Color,
+    contentDescription: String,
+    heightDp: Int,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = accent.copy(alpha = 0.16f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .size(width = 36.dp, height = heightDp.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.Add, contentDescription = contentDescription, tint = accent, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
 private fun TimelineToolAdjustmentPanel(
     drawer: TimelineToolDrawer,
-    clip: TimelineClip,
+    clip: TimelineClip?,
+    audioLayer: AudioLayer?,
+    textLayer: TextLayer?,
     playheadMs: Long,
+    totalTimelineMs: Long,
     aspectRatio: EditorAspectRatio,
     outputFormat: EditorOutputFormat,
     accent: Color,
     accentSecondary: Color,
+    accentTertiary: Color,
     onUpdateClip: ((TimelineClip) -> TimelineClip) -> Unit,
+    onUpdateAudioLayer: ((AudioLayer) -> AudioLayer) -> Unit,
+    onMoveAudioLayerStart: (String, Long, Boolean) -> Unit,
+    onMoveAudioLayerOrder: (String, Int) -> Unit,
+    onSplitAudioLayer: (Long) -> Unit,
+    onDeleteAudioLayer: () -> Unit,
+    onUpdateTextLayer: ((TextLayer) -> TextLayer) -> Unit,
+    onMoveTextWindow: (String, Long, Boolean) -> Unit,
+    onOpenEditTextDialog: (TextLayer) -> Unit,
+    onDeleteTextLayer: () -> Unit,
     onAspectRatioChange: (EditorAspectRatio) -> Unit,
     onOutputFormatChange: (EditorOutputFormat) -> Unit,
     onSeekMs: (Long) -> Unit
@@ -1637,7 +2325,7 @@ private fun TimelineToolAdjustmentPanel(
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = 12.dp, vertical = 4.dp)
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -1645,6 +2333,7 @@ private fun TimelineToolAdjustmentPanel(
         ) {
             when (drawer) {
                 TimelineToolDrawer.TRIM -> {
+                    clip ?: return@Column
                     Text(
                         text = "${lStr(R.string.editor_tool_trim)}: ${formatMillisPrecise(clip.trimStartMs)} → ${formatMillisPrecise(clip.trimEndMs)}",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
@@ -1693,6 +2382,7 @@ private fun TimelineToolAdjustmentPanel(
                 }
 
                 TimelineToolDrawer.SPEED -> {
+                    clip ?: return@Column
                     Text(
                         text = "${lStr(R.string.editor_tool_speed)}: ${"%.2f".format(clip.speed)}x",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
@@ -1712,7 +2402,7 @@ private fun TimelineToolAdjustmentPanel(
                     ) {
                         listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f).forEach { sp ->
                             FilterChip(
-                                selected = kotlin.math.abs(clip.speed - sp) < 0.04f,
+                                selected = abs(clip.speed - sp) < 0.04f,
                                 onClick = { onUpdateClip { it.copy(speed = sp) } },
                                 label = { Text("${sp}x", style = MaterialTheme.typography.labelSmall) }
                             )
@@ -1721,6 +2411,7 @@ private fun TimelineToolAdjustmentPanel(
                 }
 
                 TimelineToolDrawer.VOLUME -> {
+                    clip ?: return@Column
                     Text(
                         text = "${lStr(R.string.editor_tool_volume)}: ${(clip.volume * 100).toInt()}% • Fade ${clip.fadeInMs / 1000f}s / ${clip.fadeOutMs / 1000f}s",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
@@ -1747,6 +2438,7 @@ private fun TimelineToolAdjustmentPanel(
                 }
 
                 TimelineToolDrawer.FILTER -> {
+                    clip ?: return@Column
                     Text(
                         text = lStr(R.string.editor_tool_filter),
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
@@ -1804,6 +2496,222 @@ private fun TimelineToolAdjustmentPanel(
                     }
                 }
 
+                TimelineToolDrawer.AUDIO_LAYER -> {
+                    if (audioLayer == null) {
+                        Text(
+                            text = lStr(R.string.editor_no_audio_layers),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White.copy(alpha = 0.7f)
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${audioLayer.title} (${formatMillisPrecise(audioLayer.timelineStartMs)})",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = accentSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                IconButton(
+                                    onClick = { onUpdateAudioLayer { it.copy(isMuted = !it.isMuted) } },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (audioLayer.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                        contentDescription = lStr(R.string.editor_mute),
+                                        tint = if (audioLayer.isMuted) Color(0xFFFF6B6B) else accentSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onSplitAudioLayer(playheadMs) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.CallSplit, contentDescription = lStr(R.string.editor_tool_split), tint = Color.White, modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(
+                                    onClick = onDeleteAudioLayer,
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = lStr(R.string.editor_tool_delete), tint = Color(0xFFFF6B6B), modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+
+                        // Start Offset + Nudge + Order controls
+                        Text(
+                            text = "${lStr(R.string.editor_start_offset)}: ${formatMillisPrecise(audioLayer.timelineStartMs)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.8f)
+                        )
+                        Slider(
+                            value = audioLayer.timelineStartMs.toFloat(),
+                            onValueChange = { onMoveAudioLayerStart(audioLayer.id, it.toLong(), false) },
+                            valueRange = 0f..totalTimelineMs.coerceAtLeast(1000L).toFloat(),
+                            colors = SliderDefaults.colors(thumbColor = accentSecondary, activeTrackColor = accentSecondary)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = false,
+                                onClick = { onMoveAudioLayerStart(audioLayer.id, audioLayer.timelineStartMs - 500L, true) },
+                                label = { Text("-0.5s", style = MaterialTheme.typography.labelSmall) }
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = { onMoveAudioLayerStart(audioLayer.id, audioLayer.timelineStartMs + 500L, true) },
+                                label = { Text("+0.5s", style = MaterialTheme.typography.labelSmall) }
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = { onMoveAudioLayerOrder(audioLayer.id, -1) },
+                                label = { Text("${lStr(R.string.editor_layer_order)} ◀", style = MaterialTheme.typography.labelSmall) }
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = { onMoveAudioLayerOrder(audioLayer.id, +1) },
+                                label = { Text("${lStr(R.string.editor_layer_order)} ▶", style = MaterialTheme.typography.labelSmall) }
+                            )
+                            FilterChip(
+                                selected = audioLayer.fadeInMs > 0L,
+                                onClick = { onUpdateAudioLayer { it.copy(fadeInMs = if (it.fadeInMs > 0L) 0L else 1200L) } },
+                                label = { Text("Fade In", style = MaterialTheme.typography.labelSmall) }
+                            )
+                            FilterChip(
+                                selected = audioLayer.fadeOutMs > 0L,
+                                onClick = { onUpdateAudioLayer { it.copy(fadeOutMs = if (it.fadeOutMs > 0L) 0L else 1500L) } },
+                                label = { Text("Fade Out", style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+
+                        Text(
+                            text = "${lStr(R.string.editor_tool_volume)}: ${(audioLayer.volume * 100).toInt()}% • ${"%.2f".format(audioLayer.speed)}x",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                        Slider(
+                            value = audioLayer.volume,
+                            onValueChange = { v -> onUpdateAudioLayer { it.copy(volume = v.coerceIn(0f, 1.5f)) } },
+                            valueRange = 0f..1.5f,
+                            colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent)
+                        )
+                    }
+                }
+
+                TimelineToolDrawer.TEXT_LAYER -> {
+                    if (textLayer == null) {
+                        Text(
+                            text = lStr(R.string.editor_no_text_layers),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White.copy(alpha = 0.7f)
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "\"${textLayer.text}\"",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = accentTertiary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                IconButton(
+                                    onClick = { onOpenEditTextDialog(textLayer) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = lStr(R.string.editor_text_edit), tint = Color.White, modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(
+                                    onClick = onDeleteTextLayer,
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = lStr(R.string.editor_tool_delete), tint = Color(0xFFFF6B6B), modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+
+                        // Color Swatches & Pill Background toggle
+                        val palette = remember {
+                            listOf(
+                                Color.White,
+                                Color(0xFFFFE066),
+                                Color(0xFF4EF2FF),
+                                Color(0xFFFF6BB5),
+                                Color(0xFF6BFFB8)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            palette.forEach { swatch ->
+                                val argb = swatch.toArgb()
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(swatch)
+                                        .border(
+                                            width = if (textLayer.colorArgb == argb) 2.5.dp else 1.dp,
+                                            color = if (textLayer.colorArgb == argb) accent else Color.White.copy(alpha = 0.35f),
+                                            shape = CircleShape
+                                        )
+                                        .clickable { onUpdateTextLayer { it.copy(colorArgb = argb) } }
+                                )
+                            }
+                            FilterChip(
+                                selected = textLayer.bgColorArgb != 0,
+                                onClick = {
+                                    onUpdateTextLayer {
+                                        it.copy(bgColorArgb = if (it.bgColorArgb == 0) 0x99000000.toInt() else 0)
+                                    }
+                                },
+                                label = { Text("Pill BG", style = MaterialTheme.typography.labelSmall) }
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = { onMoveTextWindow(textLayer.id, textLayer.timelineStartMs - 500L, true) },
+                                label = { Text("-0.5s", style = MaterialTheme.typography.labelSmall) }
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = { onMoveTextWindow(textLayer.id, textLayer.timelineStartMs + 500L, true) },
+                                label = { Text("+0.5s", style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+
+                        Text(
+                            text = "${lStr(R.string.editor_text_size)}: ${"%.1f".format(textLayer.fontScale)}x • ${formatMillisPrecise(textLayer.timelineStartMs)} → ${formatMillisPrecise(textLayer.timelineEndMs)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                        Slider(
+                            value = textLayer.fontScale,
+                            onValueChange = { sc -> onUpdateTextLayer { it.copy(fontScale = sc.coerceIn(0.6f, 2.2f)) } },
+                            valueRange = 0.6f..2.2f,
+                            colors = SliderDefaults.colors(thumbColor = accentTertiary, activeTrackColor = accentTertiary)
+                        )
+                    }
+                }
+
                 TimelineToolDrawer.NONE -> {}
             }
         }
@@ -1811,7 +2719,7 @@ private fun TimelineToolAdjustmentPanel(
 }
 
 @Composable
-private fun CapCutDockToolButton(
+private fun PrismCutDockToolButton(
     icon: ImageVector,
     label: String,
     accent: Color,
@@ -1831,15 +2739,15 @@ private fun CapCutDockToolButton(
             .let { if (testTag != null) it.testTag(testTag) else it }
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
                 tint = (if (selected) accent else Color.White).copy(alpha = alpha),
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(20.dp)
             )
             Text(
                 text = label,

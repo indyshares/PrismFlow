@@ -274,18 +274,18 @@
     <string name="msg_midi_done">สร้างและบันทึกไฟล์ MIDI (.mid) ลงคลังสื่อแล้ว!</string>
 
     <string name="studio_mode_dj">DJ Mix</string>
-    <string name="studio_mode_editor">ตัดต่อ CapCut</string>
-    <string name="studio_mode_cutter">ตัดตอนแยกไฟล์</string>
-    <string name="studio_editor_card_title">สตูดิโอตัดต่อวิดีโอและเสียง (CapCut Style)</string>
-    <string name="studio_editor_card_sub">ไทม์ไลน์ใช้งานง่ายแบบ CapCut • ตัดแบ่งคลิป ปรับความเร็ว 0.25x-4x ฟิลเตอร์สี สัดส่วนภาพ เฟดเสียง และตัดเสียงร้อง</string>
-    <string name="studio_editor_launch">เปิดหน้าตัดต่อ</string>
-    <string name="studio_cutter_card_title">โหมดตัดตอน &amp; แยกไฟล์อัตโนมัติ (Batch Cutter)</string>
-    <string name="studio_cutter_card_sub">แยกไฟล์เพลงรวมหลายเพลง (เช่น MP3 ยาว 10 เพลง) ออกเป็น 10 ไฟล์อัตโนมัติ พร้อมจัดโฟลเดอร์ Cutter แยกให้ในคลัง</string>
-    <string name="studio_cutter_launch">เปิดโหมดตัดตอน</string>
+    <string name="studio_mode_editor">PrismCut Studio</string>
+    <string name="studio_mode_cutter">Prism Batch Cutter</string>
+    <string name="studio_editor_card_title">PrismCut Studio</string>
+    <string name="studio_editor_card_sub">ไทม์ไลน์มัลติแทร็กวิดีโอและเสียง • ตัดแบ่งคลิป ปรับความเร็ว 0.25x-4x ฟิลเตอร์สี สัดส่วนภาพ เฟด และเลเยอร์เสียง/ข้อความ</string>
+    <string name="studio_editor_launch">เปิด PrismCut Studio</string>
+    <string name="studio_cutter_card_title">Prism Batch Cutter</string>
+    <string name="studio_cutter_card_sub">แยกไฟล์เพลงรวมหลายเพลง (เช่น MP3 ยาว 10 เพลง) ออกเป็นไฟล์ย่อยอัตโนมัติ พร้อมจัดโฟลเดอร์ Cutter แยกให้ในคลัง</string>
+    <string name="studio_cutter_launch">เปิด Prism Batch Cutter</string>
     <string name="studio_recent_media">เลือกไฟล์จากคลังเพื่อเริ่มทันที</string>
 
     <string name="editor_tab_timeline">ตัดต่อไทม์ไลน์</string>
-    <string name="editor_tab_cutter">ตัดตอนแยกไฟล์</string>
+    <string name="editor_tab_cutter">Prism Batch Cutter</string>
     <string name="editor_export">Export</string>
     <string name="editor_exporting">กำลังประมวลผลและบันทึก…</string>
     <string name="editor_pick_source">เลือกไฟล์เสียงหรือวิดีโอ (คลังสื่อ / เครื่อง)</string>
@@ -318,12 +318,47 @@
     <string name="cutter_set_end">จบ = จุดนี้</string>
     <string name="cutter_equal_dialog_title">แบ่งเท่าๆ กันกี่ไฟล์?</string>
     <string name="cutter_equal_dialog_hint">เช่น 10 สำหรับเพลงรวม 10 เพลง</string>
-    <string name="lib_open_editor">ตัดต่อใน CapCut Studio</string>
-    <string name="lib_open_cutter">ตัดตอนแยกไฟล์ (Batch Cutter)</string>
+    <string name="lib_open_editor">ตัดต่อใน PrismCut Studio</string>
+    <string name="lib_open_cutter">แยกไฟล์ (Prism Batch Cutter)</string>
     <string name="msg_studio_export_done">Export \"%1$s\" ลงคลัง → Studio แล้ว</string>
     <string name="msg_cutter_batch_done">Export แยก %1$d ไฟล์ลงคลัง → Cutter/%2$s แล้ว</string>
     <string name="msg_silence_detected">ตรวจพบจุดเงียบ แยกได้ %1$d เพลงอัตโนมัติ</string>
     <string name="msg_silence_none">ไม่พบช่วงเงียบชัดเจน ลองใช้ \"ปักจุดตัดตรงนี้\" หรือ \"แบ่งเท่ากัน N\"</string>
+
+    <string name="editor_audio_layer_added">เพิ่มเลเยอร์เสียง \"%1$s\" แล้ว</string>
+    <string name="editor_tool_add_audio">เพิ่มเสียง</string>
+    <string name="editor_tool_add_text">ข้อความ</string>
+    <string name="editor_tool_move_left">ย้าย ◀</string>
+    <string name="editor_tool_move_right">ย้าย ▶</string>
+    <string name="editor_text_dialog_title">เพิ่ม / แก้ไขข้อความบนภาพ</string>
+    <string name="editor_text_dialog_hint">พิมพ์ข้อความหรือคำบรรยาย…</string>
+    <string name="editor_text_edit">แก้ข้อความ</string>
+    <string name="editor_text_size">ขนาดตัวอักษร</string>
+    <string name="editor_text_drag_hint">ลากข้อความบนจอภาพเพื่อย้าย</string>
+    <string name="editor_mute">ปิดเสียงเลเยอร์</string>
+    <string name="editor_start_offset">เวลาเริ่มต้น</string>
+    <string name="editor_layer_order">ลำดับ</string>
+    <string name="editor_no_audio_layers">แตะ + เสียง เพื่อซ้อนดนตรีหรือซาวด์</string>
+    <string name="editor_no_text_layers">แตะ + ข้อความ เพื่อเพิ่มคำบรรยาย</string>
+
+    <string name="picker_root_folder">หน้าหลักคลัง</string>
+    <string name="picker_folder_items_count">%1$d รายการ</string>
+    <string name="picker_empty_folder">ยังไม่มีไฟล์สื่อในโฟลเดอร์นี้</string>
+    <string name="picker_empty_library">คลังสื่อยังว่างอยู่ กรุณาเลือกไฟล์จากในเครื่องหรือดาวน์โหลดเพลง/วิดีโอก่อน</string>
+    <string name="picker_up_folder">ย้อนขึ้น 1 ชั้น</string>
+
+    <string name="stem_balance_title">แผงปรับสมดุล เสียงร้อง ↔ ดนตรี</string>
+    <string name="stem_balance_left_hint">◀ เฉพาะเสียงร้อง</string>
+    <string name="stem_balance_center_hint">50/50</string>
+    <string name="stem_balance_right_hint">เฉพาะดนตรี ▶</string>
+    <string name="stem_balance_mute_music">ปิดดนตรี</string>
+    <string name="stem_balance_mute_vocal">ปิดเสียงร้อง</string>
+    <string name="stem_balance_readout">เสียงร้อง %1$d%% • ดนตรี %2$d%%</string>
+    <string name="stem_preview_prepare">วิเคราะห์แยกสเต็มเพื่อฟังสด</string>
+    <string name="stem_preview_play">ฟังสด (Audition)</string>
+    <string name="stem_preview_pause">หยุดฟังชั่วคราว</string>
+    <string name="stem_export_balanced">บันทึกมิกซ์ตามสไลเดอร์</string>
+    <string name="stem_engine_badge">JTransforms HPSS + Phase Wiener</string>
 
     <string name="developed_by_indyshares">Developed by IndyShares</string>
 </resources>

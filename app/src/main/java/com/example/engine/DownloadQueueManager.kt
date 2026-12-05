@@ -35,6 +35,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
 
 class DownloadQueueManager(
     private val context: Context,
@@ -137,6 +138,7 @@ class DownloadQueueManager(
                     postProcessModeName = spec.postProcessMode.name,
                     vocalCutStrength = spec.vocalCutStrength,
                     preserveBass = spec.preserveBass,
+                    stemBalance = spec.stemBalance,
                     midiInstrumentName = spec.midiInstrumentName,
                     midiSensitivity = spec.midiSensitivity,
                     customFormatId = spec.customFormatId,
@@ -385,9 +387,9 @@ class DownloadQueueManager(
             } catch (firstErr: Throwable) {
                 if (MediaExtractorEngine.isBotOrAuthError(firstErr.message)) {
                     _liveProgressOverlay.value = _liveProgressOverlay.value + (
-                        itemId to LiveProgressSnapshot(0f, 0L, "Switching player client & syncing browser session…", currentItem.title, isIndeterminate = true)
+                        itemId to LiveProgressSnapshot(0f, 0L, "Switching extraction profile (Tier 2)…", currentItem.title, isIndeterminate = true)
                         )
-                    dao.updateStatus(itemId, DownloadStatus.DOWNLOADING.name, "Switching player client & cookies…")
+                    dao.updateStatus(itemId, DownloadStatus.DOWNLOADING.name, "Switching extraction profile (Tier 2)…")
                     stagingDir.listFiles()?.forEach { f ->
                         if (f.name.endsWith(".part") || f.name.endsWith(".ytdl")) f.delete()
                     }
@@ -395,11 +397,23 @@ class DownloadQueueManager(
                         runWithClientProfile(MediaExtractorEngine.FALLBACK_YT_CLIENTS)
                     } catch (secondErr: Throwable) {
                         if (MediaExtractorEngine.isBotOrAuthError(secondErr.message)) {
-                            throw IllegalStateException(
-                                "YouTube bot check triggered. Open Search -> Browser (YouTube), sign in once, then tap Retry. (${secondErr.message?.take(100)})"
-                            )
+                            _liveProgressOverlay.value = _liveProgressOverlay.value + (
+                                itemId to LiveProgressSnapshot(0f, 0L, "Switching extraction profile (Tier 3)…", currentItem.title, isIndeterminate = true)
+                                )
+                            dao.updateStatus(itemId, DownloadStatus.DOWNLOADING.name, "Switching extraction profile (Tier 3)…")
+                            stagingDir.listFiles()?.forEach { f ->
+                                if (f.name.endsWith(".part") || f.name.endsWith(".ytdl")) f.delete()
+                            }
+                            try {
+                                runWithClientProfile(MediaExtractorEngine.DEEP_FALLBACK_YT_CLIENTS)
+                            } catch (thirdErr: Throwable) {
+                                throw IllegalStateException(
+                                    "YouTube extraction temporarily restricted by network anti-bot policy. Please try again shortly. (${thirdErr.message?.take(100)})"
+                                )
+                            }
+                        } else {
+                            throw secondErr
                         }
-                        throw secondErr
                     }
                 } else {
                     throw firstErr
@@ -552,15 +566,22 @@ class DownloadQueueManager(
 
                 val stemStageDir = File(stagingDir, "stem_out")
                 val safeBase = sanitizeMediaFileName(currentItem.title)
+                val balance = currentItem.stemBalance.coerceIn(-1f, 1f)
+                val isSplitMode = effectivePostMode == AudioPostProcessMode.SPLIT_STEMS
+                val useCustomBalanceAsPrimary = !isSplitMode && balance < 0.95f
+                val produceBalancedExtra = isSplitMode && abs(balance) < 0.95f
+
                 val splitResult = OpenSourceAudioProcessor.separateVocalsAndMusic(
                     context = context,
                     inputPathOrUri = outputFile.absolutePath,
                     outputDir = stemStageDir,
                     baseName = safeBase,
-                    produceInstrumental = true,
-                    produceVocal = effectivePostMode == AudioPostProcessMode.SPLIT_STEMS,
+                    produceInstrumental = !useCustomBalanceAsPrimary,
+                    produceVocal = isSplitMode,
                     vocalSuppressionStrength = currentItem.vocalCutStrength,
                     preserveBass = currentItem.preserveBass,
+                    stemBalance = balance,
+                    produceBalancedMix = useCustomBalanceAsPrimary || produceBalancedExtra,
                     onProgress = { p, msg ->
                         _liveProgressOverlay.value = _liveProgressOverlay.value + (
                             itemId to LiveProgressSnapshot(85f + p * 14f, 0L, msg, currentItem.title, isIndeterminate = false)
@@ -568,47 +589,81 @@ class DownloadQueueManager(
                     }
                 ).getOrThrow()
 
-                val instrFile = splitResult.instrumentalFile
-                    ?: throw IllegalStateException("Vocal Cut output missing")
-                val instrTitle = "${currentItem.title} (Vocal Cut)"
-                val exportedInstr = exporter.exportToDownloads(instrFile, preferredTitle = instrTitle)
+                val primaryStemFile = if (useCustomBalanceAsPrimary) {
+                    splitResult.balancedMixFile ?: splitResult.instrumentalFile
+                } else {
+                    splitResult.instrumentalFile
+                } ?: throw IllegalStateException("Vocal Cut output missing")
+
+                val primaryLabel = when {
+                    useCustomBalanceAsPrimary && balance <= -0.95f -> "Vocal Solo"
+                    useCustomBalanceAsPrimary -> "Balance Mix"
+                    else -> "Vocal Cut"
+                }
+                val primaryTitle = "${currentItem.title} ($primaryLabel)"
+                val exportedPrimary = exporter.exportToDownloads(primaryStemFile, preferredTitle = primaryTitle)
 
                 if (keepOriginalVideo) {
                     dao.insert(
                         currentItem.copy(
                             id = 0L,
-                            title = instrTitle,
+                            title = primaryTitle,
                             modeName = DownloadMode.AUDIO_ONLY.name,
                             audioContainerName = AudioContainer.WAV.name,
                             statusName = DownloadStatus.COMPLETED.name,
                             progressPercent = 100f,
                             etaSeconds = 0L,
-                            statusLine = "Saved • Vocal Cut",
-                            outputFilePath = exportedInstr.localFilePath,
-                            publicUriString = exportedInstr.publicUriString,
-                            fileSizeBytes = exportedInstr.fileSizeBytes,
-                            codecSummary = "Vocal Cut • WAV",
+                            statusLine = "Saved • $primaryLabel",
+                            outputFilePath = exportedPrimary.localFilePath,
+                            publicUriString = exportedPrimary.publicUriString,
+                            fileSizeBytes = exportedPrimary.fileSizeBytes,
+                            codecSummary = "$primaryLabel • WAV",
                             updatedAt = System.currentTimeMillis() + 1L,
                             errorMessage = null
                         )
                     )
                 } else {
                     val finished = (dao.getById(itemId) ?: currentItem).copy(
-                        title = instrTitle,
+                        title = primaryTitle,
                         modeName = DownloadMode.AUDIO_ONLY.name,
                         audioContainerName = AudioContainer.WAV.name,
                         statusName = DownloadStatus.COMPLETED.name,
                         progressPercent = 100f,
                         etaSeconds = 0L,
-                        statusLine = "Saved • Vocal Cut",
-                        outputFilePath = exportedInstr.localFilePath,
-                        publicUriString = exportedInstr.publicUriString,
-                        fileSizeBytes = exportedInstr.fileSizeBytes,
-                        codecSummary = "Vocal Cut • WAV",
+                        statusLine = "Saved • $primaryLabel",
+                        outputFilePath = exportedPrimary.localFilePath,
+                        publicUriString = exportedPrimary.publicUriString,
+                        fileSizeBytes = exportedPrimary.fileSizeBytes,
+                        codecSummary = "$primaryLabel • WAV",
                         updatedAt = System.currentTimeMillis(),
                         errorMessage = null
                     )
                     dao.update(finished)
+                }
+
+                if (produceBalancedExtra) {
+                    splitResult.balancedMixFile?.let { balFile ->
+                        val balTitle = "${currentItem.title} (Balance Mix)"
+                        val exportedBal = exporter.exportToDownloads(balFile, preferredTitle = balTitle)
+                        dao.insert(
+                            currentItem.copy(
+                                id = 0L,
+                                title = balTitle,
+                                modeName = DownloadMode.AUDIO_ONLY.name,
+                                audioContainerName = AudioContainer.WAV.name,
+                                statusName = DownloadStatus.COMPLETED.name,
+                                progressPercent = 100f,
+                                etaSeconds = 0L,
+                                statusLine = "Saved • Balance Mix",
+                                outputFilePath = exportedBal.localFilePath,
+                                publicUriString = exportedBal.publicUriString,
+                                fileSizeBytes = exportedBal.fileSizeBytes,
+                                codecSummary = "Balance Mix • WAV",
+                                updatedAt = System.currentTimeMillis() + 2L,
+                                errorMessage = null
+                            )
+                        )
+                    }
                 }
 
                 splitResult.vocalFile?.let { vocalFile ->
@@ -628,7 +683,7 @@ class DownloadQueueManager(
                             publicUriString = exportedVocal.publicUriString,
                             fileSizeBytes = exportedVocal.fileSizeBytes,
                             codecSummary = "Vocals Stem • WAV",
-                            updatedAt = System.currentTimeMillis() + 2L,
+                            updatedAt = System.currentTimeMillis() + 3L,
                             errorMessage = null
                         )
                     )

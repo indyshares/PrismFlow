@@ -30,6 +30,7 @@ data class DownloadEntity(
     val postProcessModeName: String = AudioPostProcessMode.NONE.name,
     val vocalCutStrength: Float = 0.92f,
     val preserveBass: Boolean = true,
+    val stemBalance: Float = 1.0f,
     val midiInstrumentName: String = "PIANO",
     val midiSensitivity: Float = 0.65f,
     val folderId: Long? = null,

@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -112,12 +113,14 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.db.DownloadEntity
+import com.example.data.db.LibraryFolderEntity
 import com.example.data.model.DownloadMode
 import com.example.data.model.formatDuration
 import com.example.engine.DeckId
 import com.example.engine.DjDeckUiState
 import com.example.engine.DjMixerEngine
 import com.example.engine.DjSamplerPad
+import com.example.ui.components.LibraryBrowserSheetContent
 import com.example.ui.lStr
 import com.example.ui.theme.LocalLiquidExtras
 import kotlinx.coroutines.launch
@@ -137,6 +140,7 @@ private enum class DeckOverlayTool {
 fun DjMixScreen(
     djMixerEngine: DjMixerEngine,
     completedItems: List<DownloadEntity>,
+    folders: List<LibraryFolderEntity> = emptyList(),
     onLoadLibraryTrack: (DeckId, DownloadEntity) -> Unit,
     onLoadLocalUri: (DeckId, Uri) -> Unit,
     onExitDjMode: () -> Unit,
@@ -159,6 +163,12 @@ fun DjMixScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
             val target = pickerTargetDeck ?: quickSourceDeck
             onLoadLocalUri(target, uri)
             pickerTargetDeck = null
@@ -342,6 +352,12 @@ fun DjMixScreen(
     // Track Picker Modal for Deck A / Deck B (Accessible directly from Top Bar & Sidebars)
     val targetDeck = pickerTargetDeck
     if (targetDeck != null) {
+        val playable = remember(completedItems) {
+            completedItems.filter {
+                val ext = it.outputFilePath?.substringAfterLast('.', "")?.lowercase().orEmpty()
+                ext != "mid" && ext != "midi"
+            }
+        }
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { pickerTargetDeck = null },
@@ -349,141 +365,48 @@ fun DjMixScreen(
             containerColor = extras.glassDock,
             contentColor = MaterialTheme.colorScheme.onSurface
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 380.dp)
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+            LibraryBrowserSheetContent(
+                title = lStr(R.string.dj_picker_title, targetDeck.name),
+                items = playable,
+                folders = folders,
+                deviceButtonLabel = lStr(R.string.dj_picker_device),
+                onPickFromDevice = {
+                    devicePickerLauncher.launch(arrayOf("audio/*", "video/*"))
+                },
+                headerExtras = {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = lStr(R.string.dj_picker_title, targetDeck.name),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-
-                        // Quick Deck A / Deck B switcher inside the sheet
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            DeckId.entries.forEach { d ->
-                                val active = targetDeck == d
-                                val deckColor = if (d == DeckId.A) extras.accentPrimary else extras.accentSecondary
-                                Surface(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .clickable {
-                                            quickSourceDeck = d
-                                            pickerTargetDeck = d
-                                        },
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (active) deckColor else Color.Transparent,
-                                    border = BorderStroke(1.dp, deckColor)
-                                ) {
-                                    Text(
-                                        text = d.name,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = if (active) Color(0xFF04131D) else deckColor,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    FilledTonalButton(
-                        onClick = {
-                            devicePickerLauncher.launch(arrayOf("audio/*", "video/*"))
-                        },
-                        shape = RoundedCornerShape(999.dp),
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = extras.accentPrimary.copy(alpha = 0.20f),
-                            contentColor = extras.accentPrimary
-                        )
-                    ) {
-                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(lStr(R.string.dj_picker_device), fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                val playable = remember(completedItems) {
-                    completedItems.filter {
-                        val ext = it.outputFilePath?.substringAfterLast('.', "")?.lowercase().orEmpty()
-                        ext != "mid" && ext != "midi"
-                    }
-                }
-
-                if (playable.isEmpty()) {
-                    Text(
-                        text = lStr(R.string.studio_no_source),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 18.dp)
-                    )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f, fill = false)
-                            .heightIn(min = 140.dp, max = 260.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(playable, key = { it.id }) { item ->
-                            val isAudio = item.mode == DownloadMode.AUDIO_ONLY
+                        DeckId.entries.forEach { d ->
+                            val active = targetDeck == d
+                            val deckColor = if (d == DeckId.A) extras.accentPrimary else extras.accentSecondary
                             Surface(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .clip(RoundedCornerShape(999.dp))
                                     .clickable {
-                                        onLoadLibraryTrack(targetDeck, item)
-                                        pickerTargetDeck = null
+                                        quickSourceDeck = d
+                                        pickerTargetDeck = d
                                     },
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = if (extras.isDark) 0.65f else 0.88f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.50f))
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (active) deckColor else Color.Transparent,
+                                border = BorderStroke(1.dp, deckColor)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (isAudio) Icons.Rounded.AudioFile else Icons.Rounded.VideoFile,
-                                        contentDescription = null,
-                                        tint = if (isAudio) extras.accentSecondary else extras.accentPrimary
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = item.title,
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "${item.displayCodecLabel} • ${formatDuration(item.durationSec)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
+                                Text(
+                                    text = "Deck ${d.name}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = if (active) Color(0xFF04131D) else deckColor,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                )
                             }
                         }
                     }
+                },
+                onSelectItem = { item ->
+                    onLoadLibraryTrack(targetDeck, item)
+                    pickerTargetDeck = null
                 }
-            }
+            )
         }
     }
 }
@@ -945,11 +868,13 @@ private fun DjDeckStage(
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            // Top Track Header
+            // Top Track Header (tap anytime to load or swap track)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = !deck.isLoaded) { onLoadClick() },
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onLoadClick() }
+                    .padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {

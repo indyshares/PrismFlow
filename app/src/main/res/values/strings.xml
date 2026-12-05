@@ -274,18 +274,18 @@
     <string name="msg_midi_done">Standard MIDI (.mid) saved to Library!</string>
 
     <string name="studio_mode_dj">DJ Mix</string>
-    <string name="studio_mode_editor">CapCut Studio</string>
-    <string name="studio_mode_cutter">Batch Cutter</string>
-    <string name="studio_editor_card_title">CapCut Video &amp; Audio Studio</string>
-    <string name="studio_editor_card_sub">CapCut-style multi-clip timeline • Split, Trim, Speed 0.25x-4x, Filters, Aspect Ratio, Fade &amp; Vocal Cut</string>
-    <string name="studio_editor_launch">Open CapCut Studio</string>
-    <string name="studio_cutter_card_title">Batch Song &amp; Chapter Cutter</string>
+    <string name="studio_mode_editor">PrismCut Studio</string>
+    <string name="studio_mode_cutter">Prism Batch Cutter</string>
+    <string name="studio_editor_card_title">PrismCut Studio</string>
+    <string name="studio_editor_card_sub">Multi-track video &amp; audio timeline • Split, Trim, Speed 0.25x-4x, Filters, Aspect Ratio, Fade &amp; Audio/Text Layers</string>
+    <string name="studio_editor_launch">Open PrismCut Studio</string>
+    <string name="studio_cutter_card_title">Prism Batch Cutter</string>
     <string name="studio_cutter_card_sub">Slice 1 long file (e.g. 10-song MP3 mix) into individual tracks &amp; auto-save into Cutter/&lt;Folder&gt;</string>
-    <string name="studio_cutter_launch">Open Batch Cutter</string>
+    <string name="studio_cutter_launch">Open Prism Batch Cutter</string>
     <string name="studio_recent_media">Quick Open from Library</string>
 
     <string name="editor_tab_timeline">Timeline Edit</string>
-    <string name="editor_tab_cutter">Batch Cutter</string>
+    <string name="editor_tab_cutter">Prism Batch Cutter</string>
     <string name="editor_export">Export</string>
     <string name="editor_exporting">Rendering &amp; Exporting…</string>
     <string name="editor_pick_source">Load Video or Audio (Library / Device)</string>
@@ -318,12 +318,47 @@
     <string name="cutter_set_end">End = Now</string>
     <string name="cutter_equal_dialog_title">Split Equally Into N Files</string>
     <string name="cutter_equal_dialog_hint">Example: 10 for 10 songs</string>
-    <string name="lib_open_editor">Edit in CapCut Studio</string>
-    <string name="lib_open_cutter">Split Tracks (Batch Cutter)</string>
+    <string name="lib_open_editor">Edit in PrismCut Studio</string>
+    <string name="lib_open_cutter">Split Tracks (Prism Batch Cutter)</string>
     <string name="msg_studio_export_done">Exported \"%1$s\" to Library → Studio</string>
     <string name="msg_cutter_batch_done">Exported %1$d files to Library → Cutter/%2$s</string>
     <string name="msg_silence_detected">Auto-detected %1$d tracks from quiet gaps</string>
     <string name="msg_silence_none">No long quiet gaps found. Try \"Cut at Playhead\" or \"Equal N\".</string>
+
+    <string name="editor_audio_layer_added">Added audio layer \"%1$s\"</string>
+    <string name="editor_tool_add_audio">+ Audio</string>
+    <string name="editor_tool_add_text">+ Text</string>
+    <string name="editor_tool_move_left">Move ◀</string>
+    <string name="editor_tool_move_right">Move ▶</string>
+    <string name="editor_text_dialog_title">Add / Edit Text Overlay</string>
+    <string name="editor_text_dialog_hint">Enter caption or title text…</string>
+    <string name="editor_text_edit">Edit Text</string>
+    <string name="editor_text_size">Size</string>
+    <string name="editor_text_drag_hint">Drag text on preview</string>
+    <string name="editor_mute">Mute Audio Layer</string>
+    <string name="editor_start_offset">Start Offset</string>
+    <string name="editor_layer_order">Order</string>
+    <string name="editor_no_audio_layers">Tap + Audio to layer music or SFX</string>
+    <string name="editor_no_text_layers">Tap + Text to add caption overlay</string>
+
+    <string name="picker_root_folder">Root</string>
+    <string name="picker_folder_items_count">%1$d item(s)</string>
+    <string name="picker_empty_folder">No media files in this folder yet</string>
+    <string name="picker_empty_library">Your Library has no saved media yet. Pick a file from device storage or download a track first.</string>
+    <string name="picker_up_folder">Up one folder</string>
+
+    <string name="stem_balance_title">Vocal ↔ Music Balance Mixer</string>
+    <string name="stem_balance_left_hint">◀ Vocals Only</string>
+    <string name="stem_balance_center_hint">50/50</string>
+    <string name="stem_balance_right_hint">Music Only ▶</string>
+    <string name="stem_balance_mute_music">Mute Music</string>
+    <string name="stem_balance_mute_vocal">Mute Vocal</string>
+    <string name="stem_balance_readout">Vocal %1$d%% • Music %2$d%%</string>
+    <string name="stem_preview_prepare">Analyze Stems for Live Preview</string>
+    <string name="stem_preview_play">Live Audition</string>
+    <string name="stem_preview_pause">Pause Audition</string>
+    <string name="stem_export_balanced">Save Custom Balance Mix</string>
+    <string name="stem_engine_badge">JTransforms HPSS + Phase Wiener</string>
 
     <string name="developed_by_indyshares">Developed by IndyShares</string>
 </resources>

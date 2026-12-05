@@ -217,30 +217,18 @@ class MediaExtractorEngine(private val context: Context) {
         val probeDir = File(context.cacheDir, "yt_analyze_cookies").apply { mkdirs() }
         runCatching {
             val info = runCatching {
-                val request = YoutubeDLRequest(cleanUrl).apply {
-                    if (SourcePlatform.isPlaylistUrl(cleanUrl)) {
-                        addOption("--playlist-items", "1")
-                    } else {
-                        addOption("--no-playlist")
-                    }
-                    addOption("--socket-timeout", "18")
-                    addOption("--no-warnings")
-                    applyAntiBotAndCookies(this, cleanUrl, probeDir, PRIMARY_YT_CLIENTS)
-                }
-                YoutubeDL.getInstance().getInfo(request)
+                executeAnalyzeWithClient(cleanUrl, probeDir, PRIMARY_YT_CLIENTS)
             }.getOrElse { firstErr ->
                 if (isBotOrAuthError(firstErr.message)) {
-                    val fallbackReq = YoutubeDLRequest(cleanUrl).apply {
-                        if (SourcePlatform.isPlaylistUrl(cleanUrl)) {
-                            addOption("--playlist-items", "1")
+                    runCatching {
+                        executeAnalyzeWithClient(cleanUrl, probeDir, FALLBACK_YT_CLIENTS)
+                    }.getOrElse { secondErr ->
+                        if (isBotOrAuthError(secondErr.message)) {
+                            executeAnalyzeWithClient(cleanUrl, probeDir, DEEP_FALLBACK_YT_CLIENTS)
                         } else {
-                            addOption("--no-playlist")
+                            throw secondErr
                         }
-                        addOption("--socket-timeout", "18")
-                        addOption("--no-warnings")
-                        applyAntiBotAndCookies(this, cleanUrl, probeDir, FALLBACK_YT_CLIENTS)
                     }
-                    YoutubeDL.getInstance().getInfo(fallbackReq)
                 } else {
                     throw firstErr
                 }
@@ -272,6 +260,33 @@ class MediaExtractorEngine(private val context: Context) {
         }
     }
 
+    private fun executeAnalyzeWithClient(cleanUrl: String, probeDir: File, clientProfile: String) =
+        YoutubeDL.getInstance().getInfo(
+            YoutubeDLRequest(cleanUrl).apply {
+                if (SourcePlatform.isPlaylistUrl(cleanUrl)) {
+                    addOption("--playlist-items", "1")
+                } else {
+                    addOption("--no-playlist")
+                }
+                addOption("--socket-timeout", "18")
+                addOption("--no-warnings")
+                applyAntiBotAndCookies(this, cleanUrl, probeDir, clientProfile)
+            }
+        )
+
+    private fun executePlaylistWithClient(cleanUrl: String, probeDir: File, clientProfile: String, cappedLimit: Int) =
+        YoutubeDL.getInstance().execute(
+            YoutubeDLRequest(cleanUrl).apply {
+                addOption("--flat-playlist")
+                addOption("--dump-single-json")
+                addOption("--no-warnings")
+                addOption("--ignore-errors")
+                addOption("--socket-timeout", "20")
+                addOption("--playlist-end", cappedLimit.toString())
+                applyAntiBotAndCookies(this, cleanUrl, probeDir, clientProfile)
+            }
+        )
+
     suspend fun extractPlaylistSpecs(
         rawUrl: String,
         templateSpec: DownloadRequestSpec,
@@ -292,28 +307,18 @@ class MediaExtractorEngine(private val context: Context) {
         val probeDir = File(context.cacheDir, "yt_playlist_cookies").apply { mkdirs() }
         runCatching {
             val response = runCatching {
-                val request = YoutubeDLRequest(cleanUrl).apply {
-                    addOption("--flat-playlist")
-                    addOption("--dump-single-json")
-                    addOption("--no-warnings")
-                    addOption("--ignore-errors")
-                    addOption("--socket-timeout", "20")
-                    addOption("--playlist-end", cappedLimit.toString())
-                    applyAntiBotAndCookies(this, cleanUrl, probeDir, PRIMARY_YT_CLIENTS)
-                }
-                YoutubeDL.getInstance().execute(request)
+                executePlaylistWithClient(cleanUrl, probeDir, PRIMARY_YT_CLIENTS, cappedLimit)
             }.getOrElse { firstErr ->
                 if (isBotOrAuthError(firstErr.message)) {
-                    val fallbackReq = YoutubeDLRequest(cleanUrl).apply {
-                        addOption("--flat-playlist")
-                        addOption("--dump-single-json")
-                        addOption("--no-warnings")
-                        addOption("--ignore-errors")
-                        addOption("--socket-timeout", "20")
-                        addOption("--playlist-end", cappedLimit.toString())
-                        applyAntiBotAndCookies(this, cleanUrl, probeDir, FALLBACK_YT_CLIENTS)
+                    runCatching {
+                        executePlaylistWithClient(cleanUrl, probeDir, FALLBACK_YT_CLIENTS, cappedLimit)
+                    }.getOrElse { secondErr ->
+                        if (isBotOrAuthError(secondErr.message)) {
+                            executePlaylistWithClient(cleanUrl, probeDir, DEEP_FALLBACK_YT_CLIENTS, cappedLimit)
+                        } else {
+                            throw secondErr
+                        }
                     }
-                    YoutubeDL.getInstance().execute(fallbackReq)
                 } else {
                     throw firstErr
                 }
@@ -590,8 +595,9 @@ class MediaExtractorEngine(private val context: Context) {
 
     companion object {
         private const val TAG = "MediaExtractorEngine"
-        const val PRIMARY_YT_CLIENTS = "android_vr,android,ios,mweb"
-        const val FALLBACK_YT_CLIENTS = "tv,android_vr,web_safari,mweb"
+        const val PRIMARY_YT_CLIENTS = "ios,android,mweb"
+        const val FALLBACK_YT_CLIENTS = "android,mweb,web,tv"
+        const val DEEP_FALLBACK_YT_CLIENTS = "tv,android_vr,web_safari,mweb"
         private const val MOBILE_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
@@ -600,6 +606,9 @@ class MediaExtractorEngine(private val context: Context) {
             return m.contains("confirm you're not a bot") ||
                 m.contains("sign in to confirm") ||
                 m.contains("cookies-from-browser") ||
+                m.contains("unable to extract") ||
+                m.contains("yt initial data") ||
+                m.contains("signature extraction") ||
                 m.contains("http error 403") ||
                 m.contains("http error 429")
         }
