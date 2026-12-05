@@ -65,6 +65,11 @@ enum class StudioEditorTab {
     BATCH_CUTTER
 }
 
+enum class CutterNamingMode {
+    PER_SLICE,
+    BATCH_TEXT
+}
+
 data class TimelineSnapshot(
     val clips: List<TimelineClip>,
     val audioLayers: List<AudioLayer>,
@@ -110,6 +115,8 @@ data class StudioEditorUiState(
     val cutterSegments: List<CutterSegment> = emptyList(),
     val cutterFolderName: String = "",
     val cutterOutputFormat: EditorOutputFormat = EditorOutputFormat.AUTO_SOURCE,
+    val cutterNamingMode: CutterNamingMode = CutterNamingMode.PER_SLICE,
+    val cutterBulkNamesText: String = "",
     val isDetectingSilence: Boolean = false,
     val isExporting: Boolean = false,
     val exportProgress: Float = 0f,
@@ -1212,6 +1219,7 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
                     undoStack = emptyList(),
                     cutterSegments = listOf(initialSegment),
                     cutterFolderName = cleanBase,
+                    cutterBulkNamesText = "",
                     playheadMs = 0L
                 )
             }
@@ -2018,23 +2026,34 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
     fun addCutterSplitAtPlayhead(playheadMs: Long) {
         val cur = _studioEditor.value
         if (cur.sourceDurationMs <= 0L) return
-        val next = MediaEditorEngine.addSplitPointToSegments(
+        val split = MediaEditorEngine.addSplitPointToSegments(
             existing = cur.cutterSegments,
             splitPointMs = playheadMs,
             totalDurationMs = cur.sourceDurationMs,
             baseTitle = cur.sourceTitle.ifBlank { "Track" }
         )
+        val next = if (cur.cutterBulkNamesText.isNotBlank()) {
+            MediaEditorEngine.applyBulkNamesToSegments(split, cur.cutterBulkNamesText)
+        } else {
+            split
+        }
         _studioEditor.value = cur.copy(cutterSegments = next)
     }
 
     fun splitCutterEqualParts(partsCount: Int) {
         val cur = _studioEditor.value
         if (cur.sourceDurationMs <= 0L) return
-        val segs = MediaEditorEngine.buildEqualCutterSegments(
+        val split = MediaEditorEngine.buildEqualCutterSegments(
             baseTitle = cur.sourceTitle.ifBlank { "Track" },
             totalDurationMs = cur.sourceDurationMs,
-            partsCount = partsCount
+            partsCount = partsCount,
+            existingSegments = cur.cutterSegments
         )
+        val segs = if (cur.cutterBulkNamesText.isNotBlank()) {
+            MediaEditorEngine.applyBulkNamesToSegments(split, cur.cutterBulkNamesText)
+        } else {
+            split
+        }
         _studioEditor.value = cur.copy(cutterSegments = segs)
     }
 
@@ -2055,12 +2074,19 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
             }.getOrDefault(emptyList())
 
             if (points.isNotEmpty()) {
-                val segs = MediaEditorEngine.buildSegmentsFromSplitPoints(
-                    baseTitle = cur.sourceTitle.ifBlank { "Track" },
-                    totalDurationMs = cur.sourceDurationMs,
-                    splitPointsMs = points
+                val latest = _studioEditor.value
+                val split = MediaEditorEngine.buildSegmentsFromSplitPoints(
+                    baseTitle = latest.sourceTitle.ifBlank { "Track" },
+                    totalDurationMs = latest.sourceDurationMs,
+                    splitPointsMs = points,
+                    existingSegments = latest.cutterSegments
                 )
-                _studioEditor.value = _studioEditor.value.copy(
+                val segs = if (latest.cutterBulkNamesText.isNotBlank()) {
+                    MediaEditorEngine.applyBulkNamesToSegments(split, latest.cutterBulkNamesText)
+                } else {
+                    split
+                }
+                _studioEditor.value = latest.copy(
                     isDetectingSilence = false,
                     cutterSegments = segs
                 )
@@ -2072,6 +2098,83 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setCutterNamingMode(mode: CutterNamingMode) {
+        val cur = _studioEditor.value
+        val nextBulk = if (
+            mode == CutterNamingMode.BATCH_TEXT &&
+            cur.cutterBulkNamesText.isBlank() &&
+            cur.cutterSegments.any { it.hasCustomTitle }
+        ) {
+            cur.cutterSegments.joinToString("\n") { it.title }
+        } else {
+            cur.cutterBulkNamesText
+        }
+        _studioEditor.value = cur.copy(
+            cutterNamingMode = mode,
+            cutterBulkNamesText = nextBulk
+        )
+    }
+
+    fun setCutterBulkNamesText(text: String) {
+        _studioEditor.value = _studioEditor.value.copy(cutterBulkNamesText = text)
+    }
+
+    fun applyBulkNamesToCutterSegments() {
+        val cur = _studioEditor.value
+        val names = MediaEditorEngine.parseBulkCutterNames(cur.cutterBulkNamesText)
+        if (names.isEmpty()) return
+        val updated = MediaEditorEngine.applyBulkNamesToSegments(cur.cutterSegments, cur.cutterBulkNamesText)
+        _studioEditor.value = cur.copy(cutterSegments = updated)
+        val appliedCount = minOf(names.size, updated.size)
+        _snackbarEvents.tryEmit(lMsg(R.string.msg_cutter_bulk_applied, appliedCount, updated.size))
+    }
+
+    fun loadCurrentSliceNamesIntoBulkBox() {
+        val cur = _studioEditor.value
+        val lines = cur.cutterSegments.joinToString("\n") { it.title }
+        _studioEditor.value = cur.copy(cutterBulkNamesText = lines)
+    }
+
+    fun autoSplitToMatchBulkNamesCount() {
+        val cur = _studioEditor.value
+        if (cur.sourceDurationMs <= 0L) return
+        val names = MediaEditorEngine.parseBulkCutterNames(cur.cutterBulkNamesText)
+        if (names.isEmpty()) return
+        val targetCount = names.size.coerceIn(1, 50)
+        val split = MediaEditorEngine.buildEqualCutterSegments(
+            baseTitle = cur.sourceTitle.ifBlank { "Track" },
+            totalDurationMs = cur.sourceDurationMs,
+            partsCount = targetCount,
+            existingSegments = cur.cutterSegments
+        )
+        val named = MediaEditorEngine.applyBulkNamesToSegments(split, cur.cutterBulkNamesText)
+        _studioEditor.value = cur.copy(cutterSegments = named)
+        _snackbarEvents.tryEmit(lMsg(R.string.msg_cutter_bulk_applied, minOf(names.size, named.size), named.size))
+    }
+
+    fun renameCutterSegment(id: String, newTitle: String) {
+        val cur = _studioEditor.value
+        val next = cur.cutterSegments.map { seg ->
+            if (seg.id == id) {
+                seg.copy(
+                    title = newTitle,
+                    hasCustomTitle = newTitle.isNotBlank()
+                )
+            } else seg
+        }
+        _studioEditor.value = cur.copy(cutterSegments = next)
+    }
+
+    fun toggleCutterSegmentAudioOnly(id: String) {
+        val cur = _studioEditor.value
+        val next = cur.cutterSegments.map { seg ->
+            if (seg.id == id) {
+                seg.copy(extractAudioOnly = !seg.extractAudioOnly)
+            } else seg
+        }
+        _studioEditor.value = cur.copy(cutterSegments = next)
+    }
+
     fun updateCutterSegment(id: String, newTitle: String, startMs: Long, endMs: Long) {
         val cur = _studioEditor.value
         val maxDur = cur.sourceDurationMs.coerceAtLeast(1000L)
@@ -2079,10 +2182,13 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
         val safeEnd = endMs.coerceIn(safeStart + 300L, maxDur)
         val next = cur.cutterSegments.map { seg ->
             if (seg.id == id) {
+                val trimmed = newTitle.trim()
+                val titleChanged = trimmed.isNotEmpty() && trimmed != seg.title
                 seg.copy(
-                    title = newTitle.ifBlank { seg.title },
+                    title = trimmed.ifBlank { seg.title },
                     startMs = safeStart,
-                    endMs = safeEnd
+                    endMs = safeEnd,
+                    hasCustomTitle = seg.hasCustomTitle || titleChanged
                 )
             } else seg
         }
@@ -2106,9 +2212,20 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun exportCutterBatch() {
-        val cur = _studioEditor.value
-        val src = cur.sourcePathOrUri ?: return
-        if (cur.cutterSegments.isEmpty() || cur.isExporting) return
+        val rawCur = _studioEditor.value
+        val src = rawCur.sourcePathOrUri ?: return
+        if (rawCur.cutterSegments.isEmpty() || rawCur.isExporting) return
+
+        val syncedSegments = if (
+            rawCur.cutterNamingMode == CutterNamingMode.BATCH_TEXT &&
+            rawCur.cutterBulkNamesText.isNotBlank()
+        ) {
+            MediaEditorEngine.applyBulkNamesToSegments(rawCur.cutterSegments, rawCur.cutterBulkNamesText)
+        } else {
+            rawCur.cutterSegments
+        }
+        val cur = rawCur.copy(cutterSegments = syncedSegments)
+        _studioEditor.value = cur
 
         viewModelScope.launch {
             _studioEditor.value = _studioEditor.value.copy(
@@ -2150,17 +2267,18 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
                     batchResults.forEachIndexed { idx, item ->
                         val ext = item.outputFile.extension.lowercase()
                         val isAudio = ext in setOf("mp3", "m4a", "wav", "aac", "flac", "opus")
+                        val finalTitle = item.effectiveTitle.ifBlank { item.segment.title }
                         val exported = withContext(Dispatchers.IO) {
                             exporter.exportToDownloads(
                                 sourceFile = item.outputFile,
-                                preferredTitle = item.segment.title,
+                                preferredTitle = finalTitle,
                                 subFolderRelativePath = "Cutter/$uniqueSessionName"
                             )
                         }
                         dao.insert(
                             DownloadEntity(
                                 url = "prismflow://cutter/$nowBase/${item.segment.index}",
-                                title = item.segment.title,
+                                title = finalTitle,
                                 uploader = uniqueSessionName,
                                 platformName = SourcePlatform.GENERIC.name,
                                 thumbnailUrl = cur.sourceThumbnailUrl,

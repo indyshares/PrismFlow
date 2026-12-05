@@ -76,10 +76,30 @@ jobs:
 
       - name: Prepare Debug Keystore
         run: |
-          if [ ! -f "debug.keystore" ] && [ -f "debug.keystore.base64" ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
-            echo "Decoded debug.keystore from debug.keystore.base64"
+          if [ ! -s "debug.keystore" ] && [ -s "debug.keystore.base64" ]; then
+            if tr -d '\r\n\t ' < debug.keystore.base64 | base64 -d > debug.keystore 2>/dev/null; then
+              echo "Decoded debug.keystore from debug.keystore.base64"
+            else
+              rm -f debug.keystore
+            fi
           fi
+
+          if [ ! -s "debug.keystore" ] || ! keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
+            echo "Generating fresh debug.keystore for CI validateSigningDebug..."
+            rm -f debug.keystore
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storetype PKCS12 \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+          keytool -list -keystore debug.keystore -storepass android
 
       - name: Determine Version & Auto Tag
         id: version
@@ -128,7 +148,7 @@ jobs:
         run: |
           VERSION_NAME="${{ steps.version.outputs.version_name }}"
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n\t ' | base64 -d > my-upload-key.jks
             export KEYSTORE_PATH="${{ github.workspace }}/my-upload-key.jks"
             ./gradlew :app:assembleRelease --no-daemon
             APK_SRC=$(find app/build/outputs/apk/release -maxdepth 2 -name "*.apk" | head -n 1)

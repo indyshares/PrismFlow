@@ -360,5 +360,20 @@
     <string name="stem_export_balanced">Save Custom Balance Mix</string>
     <string name="stem_engine_badge">JTransforms HPSS + Phase Wiener</string>
 
+    <string name="cutter_mode_per_slice">Per-Slice Edit</string>
+    <string name="cutter_mode_batch_text">Batch Name List</string>
+    <string name="cutter_bulk_title">Enter-Separated Slice Names</string>
+    <string name="cutter_bulk_matched_count">%1$d / %2$d matched</string>
+    <string name="cutter_bulk_hint">1 line per slice (press Enter for next file)</string>
+    <string name="cutter_bulk_placeholder">Intro - Opening\nTrack 01 - Sunrise\nTrack 02 - Midnight</string>
+    <string name="cutter_bulk_apply">Apply Names</string>
+    <string name="cutter_bulk_match_split">Split Into %1$d</string>
+    <string name="cutter_bulk_load_current">Load Current</string>
+    <string name="cutter_bulk_clear">Clear</string>
+    <string name="cutter_bulk_preview_title">Export Filename Preview (Exact Names)</string>
+    <string name="cutter_slice_video">Video</string>
+    <string name="cutter_slice_audio_only">Audio Only</string>
+    <string name="msg_cutter_bulk_applied">Applied %1$d name(s) across %2$d slices</string>
+
     <string name="developed_by_indyshares">Developed by IndyShares</string>
 </resources>

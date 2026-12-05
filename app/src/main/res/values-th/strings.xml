@@ -360,5 +360,20 @@
     <string name="stem_export_balanced">บันทึกมิกซ์ตามสไลเดอร์</string>
     <string name="stem_engine_badge">JTransforms HPSS + Phase Wiener</string>
 
+    <string name="cutter_mode_per_slice">แก้ชื่อรายช่วง</string>
+    <string name="cutter_mode_batch_text">พิมพ์ชื่อเรียงบรรทัด</string>
+    <string name="cutter_bulk_title">รายการชื่อไฟล์เรียงลำดับ (กด Enter เพื่อขึ้นชื่อถัดไป)</string>
+    <string name="cutter_bulk_matched_count">ตรง %1$d / %2$d ช่วง</string>
+    <string name="cutter_bulk_hint">1 บรรทัด = 1 ไฟล์ (กด Enter ขึ้นไฟล์ถัดไป)</string>
+    <string name="cutter_bulk_placeholder">Intro - เปิดรายการ\nเพลงที่ 1 - ยามเช้า\nเพลงที่ 2 - คืนนี้</string>
+    <string name="cutter_bulk_apply">นำชื่อไปใช้</string>
+    <string name="cutter_bulk_match_split">แบ่งเป็น %1$d ช่วง</string>
+    <string name="cutter_bulk_load_current">ดึงชื่อเดิม</string>
+    <string name="cutter_bulk_clear">ล้าง</string>
+    <string name="cutter_bulk_preview_title">ตัวอย่างชื่อไฟล์จริงที่จะ Export</string>
+    <string name="cutter_slice_video">วิดีโอ</string>
+    <string name="cutter_slice_audio_only">เฉพาะเสียง</string>
+    <string name="msg_cutter_bulk_applied">อัปเดตชื่อ %1$d ช่วงจากทั้งหมด %2$d ช่วงแล้ว</string>
+
     <string name="developed_by_indyshares">Developed by IndyShares</string>
 </resources>

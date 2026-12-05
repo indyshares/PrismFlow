@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -47,6 +48,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.CallSplit
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
@@ -54,7 +56,9 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ClearAll
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.CreateNewFolder
@@ -76,6 +80,8 @@ import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.VideoFile
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.AlertDialog
@@ -153,6 +159,7 @@ import com.example.engine.EditorVideoFilter
 import com.example.engine.MediaEditorEngine
 import com.example.engine.TextLayer
 import com.example.engine.TimelineClip
+import com.example.ui.CutterNamingMode
 import com.example.ui.StudioEditorTab
 import com.example.ui.StudioEditorUiState
 import com.example.ui.components.LibraryBrowserSheetContent
@@ -228,6 +235,13 @@ fun StudioEditorScreen(
     onAddCutterSplit: (Long) -> Unit,
     onAutoDetectSilence: () -> Unit,
     onSplitEqualParts: (Int) -> Unit,
+    onCutterNamingModeChange: (CutterNamingMode) -> Unit,
+    onCutterBulkNamesChange: (String) -> Unit,
+    onApplyBulkCutterNames: () -> Unit,
+    onLoadCurrentNamesToBulk: () -> Unit,
+    onAutoSplitToMatchBulkCount: () -> Unit,
+    onRenameCutterSegment: (String, String) -> Unit,
+    onToggleCutterSegmentAudioOnly: (String) -> Unit,
     onUpdateCutterSegment: (String, String, Long, Long) -> Unit,
     onDeleteCutterSegment: (String) -> Unit,
     onCutterFolderNameChange: (String) -> Unit,
@@ -1377,24 +1391,143 @@ fun StudioEditorScreen(
                             }
                         }
 
-                        LazyColumn(
+                        // Naming mode switcher: Per-Slice vs Enter-separated Batch Name Text Box
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFF101723),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                val isPerSlice = state.cutterNamingMode == CutterNamingMode.PER_SLICE
+                                Surface(
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = if (isPerSlice) extras.accentTertiary.copy(alpha = 0.24f) else Color.Transparent,
+                                    border = if (isPerSlice) BorderStroke(1.dp, extras.accentTertiary.copy(alpha = 0.7f)) else null,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .clickable { onCutterNamingModeChange(CutterNamingMode.PER_SLICE) }
+                                        .testTag("cutter_mode_per_slice_pill")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.ViewAgenda,
+                                            contentDescription = null,
+                                            tint = if (isPerSlice) extras.accentTertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text = lStr(R.string.cutter_mode_per_slice),
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = if (isPerSlice) FontWeight.Bold else FontWeight.Medium
+                                            ),
+                                            color = if (isPerSlice) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                val isBatchText = state.cutterNamingMode == CutterNamingMode.BATCH_TEXT
+                                Surface(
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = if (isBatchText) extras.accentPrimary.copy(alpha = 0.24f) else Color.Transparent,
+                                    border = if (isBatchText) BorderStroke(1.dp, extras.accentPrimary.copy(alpha = 0.7f)) else null,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .clickable { onCutterNamingModeChange(CutterNamingMode.BATCH_TEXT) }
+                                        .testTag("cutter_mode_batch_text_pill")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Rounded.FormatListBulleted,
+                                            contentDescription = null,
+                                            tint = if (isBatchText) extras.accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text = lStr(R.string.cutter_mode_batch_text),
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = if (isBatchText) FontWeight.Bold else FontWeight.Medium
+                                            ),
+                                            color = if (isBatchText) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        AnimatedContent(
+                            targetState = state.cutterNamingMode,
+                            label = "cutter_naming_mode",
                             modifier = Modifier
                                 .weight(1f)
-                                .fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            items(state.cutterSegments, key = { it.id }) { seg ->
-                                CutterSegmentRowCard(
-                                    segment = seg,
-                                    accent = extras.accentTertiary,
-                                    accentSecondary = extras.accentPrimary,
-                                    canDelete = state.cutterSegments.size > 1,
-                                    onPlaySegment = { previewSegment(seg) },
-                                    onSetStartNow = { onUpdateCutterSegment(seg.id, seg.title, playheadMs, seg.endMs) },
-                                    onSetEndNow = { onUpdateCutterSegment(seg.id, seg.title, seg.startMs, playheadMs) },
-                                    onEditClick = { editingSegment = seg },
-                                    onDelete = { onDeleteCutterSegment(seg.id) }
-                                )
+                                .fillMaxWidth()
+                        ) { namingMode ->
+                            when (namingMode) {
+                                CutterNamingMode.PER_SLICE -> {
+                                    LazyColumn(
+                                        modifier = Modifier.fillMaxSize(),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        items(state.cutterSegments, key = { it.id }) { seg ->
+                                            CutterSegmentRowCard(
+                                                segment = seg,
+                                                isSourceVideo = state.isSourceVideo,
+                                                batchOutputFormat = state.cutterOutputFormat,
+                                                accent = extras.accentTertiary,
+                                                accentSecondary = extras.accentPrimary,
+                                                canDelete = state.cutterSegments.size > 1,
+                                                onRenameInline = { updatedTitle ->
+                                                    onRenameCutterSegment(seg.id, updatedTitle)
+                                                },
+                                                onToggleAudioOnly = {
+                                                    onToggleCutterSegmentAudioOnly(seg.id)
+                                                },
+                                                onPlaySegment = { previewSegment(seg) },
+                                                onSetStartNow = { onUpdateCutterSegment(seg.id, seg.title, playheadMs, seg.endMs) },
+                                                onSetEndNow = { onUpdateCutterSegment(seg.id, seg.title, seg.startMs, playheadMs) },
+                                                onEditClick = { editingSegment = seg },
+                                                onDelete = { onDeleteCutterSegment(seg.id) }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                CutterNamingMode.BATCH_TEXT -> {
+                                    BatchNamingBoxWorkspace(
+                                        bulkText = state.cutterBulkNamesText,
+                                        segments = state.cutterSegments,
+                                        isSourceVideo = state.isSourceVideo,
+                                        batchOutputFormat = state.cutterOutputFormat,
+                                        accent = extras.accentPrimary,
+                                        accentSecondary = extras.accentTertiary,
+                                        onBulkTextChange = onCutterBulkNamesChange,
+                                        onApplyNames = onApplyBulkCutterNames,
+                                        onLoadCurrent = onLoadCurrentNamesToBulk,
+                                        onAutoSplitToCount = onAutoSplitToMatchBulkCount,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
                             }
                         }
 
@@ -2760,11 +2893,203 @@ private fun PrismCutDockToolButton(
 }
 
 @Composable
+private fun BatchNamingBoxWorkspace(
+    bulkText: String,
+    segments: List<CutterSegment>,
+    isSourceVideo: Boolean,
+    batchOutputFormat: EditorOutputFormat,
+    accent: Color,
+    accentSecondary: Color,
+    onBulkTextChange: (String) -> Unit,
+    onApplyNames: () -> Unit,
+    onLoadCurrent: () -> Unit,
+    onAutoSplitToCount: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val parsedLines = remember(bulkText) { MediaEditorEngine.parseBulkCutterNames(bulkText) }
+    val matchedCount = minOf(parsedLines.size, segments.size)
+
+    Column(
+        modifier = modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = lStr(R.string.cutter_bulk_title),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = Color.White,
+                modifier = Modifier.weight(1f)
+            )
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = accent.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.55f))
+            ) {
+                Text(
+                    text = lStr(R.string.cutter_bulk_matched_count, matchedCount, segments.size),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = accent,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = bulkText,
+            onValueChange = onBulkTextChange,
+            singleLine = false,
+            minLines = 4,
+            maxLines = 7,
+            placeholder = {
+                Text(
+                    text = lStr(R.string.cutter_bulk_placeholder),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                )
+            },
+            label = { Text(lStr(R.string.cutter_bulk_hint)) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("cutter_bulk_names_input")
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilledTonalButton(
+                onClick = onApplyNames,
+                enabled = parsedLines.isNotEmpty(),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = accent.copy(alpha = 0.24f),
+                    contentColor = Color.White
+                ),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier.testTag("cutter_apply_bulk_names_btn")
+            ) {
+                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(15.dp), tint = accent)
+                Spacer(Modifier.width(4.dp))
+                Text(lStr(R.string.cutter_bulk_apply), style = MaterialTheme.typography.labelMedium)
+            }
+
+            if (parsedLines.size in 2..50 && parsedLines.size != segments.size) {
+                FilledTonalButton(
+                    onClick = onAutoSplitToCount,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = accentSecondary.copy(alpha = 0.22f),
+                        contentColor = Color.White
+                    ),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("cutter_match_bulk_count_btn")
+                ) {
+                    Icon(Icons.Rounded.ContentCut, contentDescription = null, modifier = Modifier.size(15.dp), tint = accentSecondary)
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        lStr(R.string.cutter_bulk_match_split, parsedLines.size),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+
+            OutlinedButton(
+                onClick = onLoadCurrent,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Text(lStr(R.string.cutter_bulk_load_current), style = MaterialTheme.typography.labelSmall)
+            }
+
+            if (bulkText.isNotEmpty()) {
+                TextButton(
+                    onClick = { onBulkTextChange("") },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Rounded.ClearAll, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text(lStr(R.string.cutter_bulk_clear), style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+
+        // Live mapping preview so users see exact filename -> slice time window
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = Color(0xFF101723),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    text = lStr(R.string.cutter_bulk_preview_title),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = accentSecondary
+                )
+                val usedPreviewKeys = mutableSetOf<String>()
+                segments.forEachIndexed { idx, seg ->
+                    val rawCandidate = parsedLines.getOrNull(idx) ?: seg.title
+                    val sliceExt = when {
+                        seg.extractAudioOnly && !batchOutputFormat.isAudioOnly -> "m4a"
+                        batchOutputFormat == EditorOutputFormat.MP3_320 -> "mp3"
+                        batchOutputFormat == EditorOutputFormat.M4A_AAC -> "m4a"
+                        batchOutputFormat == EditorOutputFormat.WAV_PCM -> "wav"
+                        isSourceVideo -> "mp4"
+                        else -> "m4a"
+                    }
+                    val resolvedName = MediaEditorEngine.resolveUniqueCutterOutputBaseName(
+                        desiredName = rawCandidate,
+                        ext = sliceExt,
+                        usedKeys = usedPreviewKeys,
+                        fallbackIndex = idx + 1
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "#${seg.index}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = accent
+                        )
+                        Text(
+                            text = "$resolvedName.$sliceExt",
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "${formatMillisPrecise(seg.startMs)}–${formatMillisPrecise(seg.endMs)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun CutterSegmentRowCard(
     segment: CutterSegment,
+    isSourceVideo: Boolean,
+    batchOutputFormat: EditorOutputFormat,
     accent: Color,
     accentSecondary: Color,
     canDelete: Boolean,
+    onRenameInline: (String) -> Unit,
+    onToggleAudioOnly: () -> Unit,
     onPlaySegment: () -> Unit,
     onSetStartNow: () -> Unit,
     onSetEndNow: () -> Unit,
@@ -2801,18 +3126,26 @@ private fun CutterSegmentRowCard(
                     }
                 }
 
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable(onClick = onEditClick)
-                ) {
-                    Text(
-                        text = segment.title,
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                Column(modifier = Modifier.weight(1f)) {
+                    OutlinedTextField(
+                        value = segment.title,
+                        onValueChange = onRenameInline,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodySmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        ),
+                        placeholder = {
+                            Text(
+                                text = lStr(R.string.lib_rename_hint),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("cutter_slice_name_input_${segment.index}")
                     )
+                    Spacer(Modifier.height(3.dp))
                     Text(
                         text = "${formatMillisPrecise(segment.startMs)} → ${formatMillisPrecise(segment.endMs)}  (${formatMillisPrecise(segment.durationMs)})",
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
@@ -2820,14 +3153,14 @@ private fun CutterSegmentRowCard(
                     )
                 }
 
-                IconButton(onClick = onPlaySegment, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = onPlaySegment, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = "Play segment", tint = accentSecondary, modifier = Modifier.size(18.dp))
                 }
-                IconButton(onClick = onEditClick, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = onEditClick, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Rounded.Edit, contentDescription = lStr(R.string.lib_rename), tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(16.dp))
                 }
                 if (canDelete) {
-                    IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = lStr(R.string.editor_tool_delete), tint = Color(0xFFFF6B6B), modifier = Modifier.size(16.dp))
                     }
                 }
@@ -2835,7 +3168,8 @@ private fun CutterSegmentRowCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
                     shape = RoundedCornerShape(999.dp),
@@ -2850,7 +3184,7 @@ private fun CutterSegmentRowCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.85f),
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(vertical = 5.dp)
+                        modifier = Modifier.padding(vertical = 6.dp)
                     )
                 }
                 Surface(
@@ -2866,8 +3200,40 @@ private fun CutterSegmentRowCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.85f),
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(vertical = 5.dp)
+                        modifier = Modifier.padding(vertical = 6.dp)
                     )
+                }
+                if (isSourceVideo && !batchOutputFormat.isAudioOnly) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (segment.extractAudioOnly) accentSecondary.copy(alpha = 0.22f) else accent.copy(alpha = 0.16f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (segment.extractAudioOnly) accentSecondary.copy(alpha = 0.7f) else accent.copy(alpha = 0.55f)
+                        ),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(onClick = onToggleAudioOnly)
+                            .testTag("cutter_slice_audio_toggle_${segment.index}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (segment.extractAudioOnly) Icons.Rounded.MusicNote else Icons.Rounded.Videocam,
+                                contentDescription = null,
+                                tint = if (segment.extractAudioOnly) accentSecondary else accent,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = if (segment.extractAudioOnly) lStr(R.string.cutter_slice_audio_only) else lStr(R.string.cutter_slice_video),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White
+                            )
+                        }
+                    }
                 }
             }
         }

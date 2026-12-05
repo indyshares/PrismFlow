@@ -369,5 +369,50 @@ class ExampleUnitTest {
         )
         assertEquals(-0.75f, spec.stemBalance, 0.001f)
     }
+
+    @Test
+    fun batchCutterBulkNamingPreservesCustomTitlesAndDeduplicatesOnlyCollisions() {
+        val rawText = "  Intro - เปิดงาน \r\n\nเพลงที่ 1\nเพลงที่ 1\n"
+        val parsed = com.example.engine.MediaEditorEngine.parseBulkCutterNames(rawText)
+        assertEquals(listOf("Intro - เปิดงาน", "เพลงที่ 1", "เพลงที่ 1"), parsed)
+
+        val initial = com.example.engine.MediaEditorEngine.buildEqualCutterSegments(
+            baseTitle = "Concert",
+            totalDurationMs = 90_000L,
+            partsCount = 3
+        ).mapIndexed { idx, seg ->
+            if (idx == 1) seg.copy(extractAudioOnly = true) else seg
+        }
+
+        val named = com.example.engine.MediaEditorEngine.applyBulkNamesToSegments(initial, rawText)
+        assertEquals("Intro - เปิดงาน", named[0].title)
+        assertEquals("เพลงที่ 1", named[1].title)
+        assertTrue(named[0].hasCustomTitle)
+        assertTrue(named[1].extractAudioOnly)
+
+        // Adding another split preserves existing custom titles and per-slice audio-only toggle
+        val afterAddSplit = com.example.engine.MediaEditorEngine.addSplitPointToSegments(
+            existing = named,
+            splitPointMs = 15_000L,
+            totalDurationMs = 90_000L,
+            baseTitle = "Concert"
+        )
+        assertEquals(4, afterAddSplit.size)
+        assertEquals("Intro - เปิดงาน", afterAddSplit[0].title)
+        assertEquals("เพลงที่ 1", afterAddSplit[1].title)
+        assertTrue(afterAddSplit[1].extractAudioOnly)
+
+        // Exact filenames are preserved; numbers appear only when duplicate names share an extension
+        val used = mutableSetOf<String>()
+        val first = com.example.engine.MediaEditorEngine.resolveUniqueCutterOutputBaseName("Intro - เปิดงาน", "mp4", used, 1)
+        val second = com.example.engine.MediaEditorEngine.resolveUniqueCutterOutputBaseName("เพลงที่ 1", "m4a", used, 2)
+        val thirdDup = com.example.engine.MediaEditorEngine.resolveUniqueCutterOutputBaseName("เพลงที่ 1", "m4a", used, 3)
+        val fourthDiffExt = com.example.engine.MediaEditorEngine.resolveUniqueCutterOutputBaseName("เพลงที่ 1", "mp4", used, 4)
+
+        assertEquals("Intro - เปิดงาน", first)
+        assertEquals("เพลงที่ 1", second)
+        assertEquals("เพลงที่ 1_2", thirdDup)
+        assertEquals("เพลงที่ 1", fourthDiffExt)
+    }
 }
 

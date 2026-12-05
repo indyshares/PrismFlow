@@ -137,7 +137,9 @@ data class CutterSegment(
     val index: Int,
     val title: String,
     val startMs: Long,
-    val endMs: Long
+    val endMs: Long,
+    val extractAudioOnly: Boolean = false,
+    val hasCustomTitle: Boolean = false
 ) {
     val durationMs: Long
         get() = (endMs - startMs).coerceAtLeast(0L)
@@ -145,7 +147,8 @@ data class CutterSegment(
 
 data class CutterBatchFileResult(
     val segment: CutterSegment,
-    val outputFile: File
+    val outputFile: File,
+    val effectiveTitle: String = segment.title
 )
 
 /**
@@ -349,10 +352,49 @@ object MediaEditorEngine {
         }
     }
 
+    fun parseBulkCutterNames(bulkText: String): List<String> =
+        bulkText.split('\n', '\r')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+
+    fun applyBulkNamesToSegments(
+        segments: List<CutterSegment>,
+        bulkText: String
+    ): List<CutterSegment> {
+        val names = parseBulkCutterNames(bulkText)
+        if (names.isEmpty()) return segments
+        return segments.mapIndexed { idx, seg ->
+            val entered = names.getOrNull(idx)
+            if (entered != null) {
+                seg.copy(title = entered, hasCustomTitle = true)
+            } else {
+                seg
+            }
+        }
+    }
+
+    fun resolveUniqueCutterOutputBaseName(
+        desiredName: String,
+        ext: String,
+        usedKeys: MutableSet<String>,
+        fallbackIndex: Int
+    ): String {
+        val cleanBase = sanitizeMediaFileName(desiredName, fallback = "Slice_$fallbackIndex")
+        val normalizedExt = ext.trim().lowercase()
+        var candidate = cleanBase
+        var suffix = 2
+        while (!usedKeys.add("${candidate.lowercase()}|$normalizedExt")) {
+            candidate = "${cleanBase}_$suffix"
+            suffix++
+        }
+        return candidate
+    }
+
     fun buildEqualCutterSegments(
         baseTitle: String,
         totalDurationMs: Long,
-        partsCount: Int
+        partsCount: Int,
+        existingSegments: List<CutterSegment> = emptyList()
     ): List<CutterSegment> {
         val count = partsCount.coerceIn(1, 50)
         val dur = totalDurationMs.coerceAtLeast(1000L)
@@ -361,12 +403,16 @@ object MediaEditorEngine {
         return (0 until count).map { i ->
             val start = (i * step).toLong()
             val end = if (i == count - 1) dur else ((i + 1) * step).toLong()
+            val prev = existingSegments.getOrNull(i)
+            val useCustom = prev?.hasCustomTitle == true && prev.title.isNotBlank()
             CutterSegment(
                 id = "seg_${i}_${start}_$end",
                 index = i + 1,
-                title = String.format(Locale.US, "%02d - %s (Part %d)", i + 1, cleanBase.take(40), i + 1),
+                title = if (useCustom) prev!!.title else String.format(Locale.US, "%02d - %s (Part %d)", i + 1, cleanBase.take(40), i + 1),
                 startMs = start,
-                endMs = end.coerceAtLeast(start + 250L)
+                endMs = end.coerceAtLeast(start + 250L),
+                extractAudioOnly = prev?.extractAudioOnly ?: false,
+                hasCustomTitle = useCustom
             )
         }
     }
@@ -374,7 +420,8 @@ object MediaEditorEngine {
     fun buildSegmentsFromSplitPoints(
         baseTitle: String,
         totalDurationMs: Long,
-        splitPointsMs: List<Long>
+        splitPointsMs: List<Long>,
+        existingSegments: List<CutterSegment> = emptyList()
     ): List<CutterSegment> {
         val dur = totalDurationMs.coerceAtLeast(1000L)
         val cleanBase = sanitizeMediaFileName(baseTitle, fallback = "Track")
@@ -396,12 +443,16 @@ object MediaEditorEngine {
         for (i in 0 until sortedBounds.size - 1) {
             val start = sortedBounds[i]
             val end = sortedBounds[i + 1]
+            val prev = existingSegments.getOrNull(i)
+            val useCustom = prev?.hasCustomTitle == true && prev.title.isNotBlank()
             segments += CutterSegment(
                 id = "seg_${i}_${start}_$end",
                 index = i + 1,
-                title = String.format(Locale.US, "%02d - %s (Track %d)", i + 1, cleanBase.take(40), i + 1),
+                title = if (useCustom) prev!!.title else String.format(Locale.US, "%02d - %s (Track %d)", i + 1, cleanBase.take(40), i + 1),
                 startMs = start,
-                endMs = end
+                endMs = end,
+                extractAudioOnly = prev?.extractAudioOnly ?: false,
+                hasCustomTitle = useCustom
             )
         }
         return segments
@@ -423,7 +474,7 @@ object MediaEditorEngine {
             return existing
         }
         boundaries.add(clamped)
-        return buildSegmentsFromSplitPoints(baseTitle, dur, boundaries)
+        return buildSegmentsFromSplitPoints(baseTitle, dur, boundaries, existingSegments = existing)
     }
 
     suspend fun exportTimelineProject(
@@ -969,19 +1020,25 @@ object MediaEditorEngine {
                 EditorOutputFormat.WAV_PCM -> "wav"
             }
             val srcHasVideo = hasMediaTrack(localSrc.absolutePath, "video/")
-            val audioOnlyOut = outputFormat.isAudioOnly || !isVideo || !srcHasVideo
             val ffmpeg = findFfmpegRuntime(context)
+            val usedOutputKeys = mutableSetOf<String>()
             val results = mutableListOf<CutterBatchFileResult>()
 
             segments.forEachIndexed { index, seg ->
-                onProgress(index + 1, segments.size, seg.title)
-                val safeName = sanitizeMediaFileName(seg.title, fallback = "Segment_${index + 1}")
-                val uniqueStem = if (File(batchDir, "$safeName.$resolvedExt").exists()) {
-                    "${safeName}_${index + 1}"
+                val sliceAudioOnly = outputFormat.isAudioOnly || !isVideo || !srcHasVideo || seg.extractAudioOnly
+                val sliceExt = if (seg.extractAudioOnly && !outputFormat.isAudioOnly) {
+                    "m4a"
                 } else {
-                    safeName
+                    resolvedExt
                 }
-                val targetFile = File(batchDir, "$uniqueStem.$resolvedExt")
+                val uniqueStem = resolveUniqueCutterOutputBaseName(
+                    desiredName = seg.title,
+                    ext = sliceExt,
+                    usedKeys = usedOutputKeys,
+                    fallbackIndex = index + 1
+                )
+                onProgress(index + 1, segments.size, uniqueStem)
+                val targetFile = File(batchDir, "$uniqueStem.$sliceExt")
                 var produced: File? = null
 
                 if (ffmpeg != null) {
@@ -995,9 +1052,9 @@ object MediaEditorEngine {
                         "-t", durSec,
                         "-i", localSrc.absolutePath
                     )
-                    if (audioOnlyOut) {
+                    if (sliceAudioOnly) {
                         args += "-vn"
-                        when (resolvedExt) {
+                        when (sliceExt) {
                             "mp3" -> args += listOf("-c:a", "libmp3lame", "-b:a", "320k")
                             "wav" -> args += listOf("-c:a", "pcm_s16le")
                             else -> args += listOf("-c:a", "aac", "-b:a", "256k")
@@ -1019,12 +1076,12 @@ object MediaEditorEngine {
                 }
 
                 if (produced == null) {
-                    if (!audioOnlyOut && resolvedExt == "mp4") {
+                    if (!sliceAudioOnly && sliceExt == "mp4") {
                         val mp4Out = File(batchDir, "${uniqueStem}_mux.mp4")
                         if (trimWithMediaMuxer(context, localSrc.absolutePath, mp4Out, seg.startMs, seg.endMs, includeVideo = true)) {
                             produced = mp4Out
                         }
-                    } else if (resolvedExt == "m4a") {
+                    } else if (sliceExt == "m4a") {
                         val m4aOut = File(batchDir, "${uniqueStem}_mux.m4a")
                         if (trimWithMediaMuxer(context, localSrc.absolutePath, m4aOut, seg.startMs, seg.endMs, includeVideo = false)) {
                             produced = m4aOut
@@ -1044,7 +1101,11 @@ object MediaEditorEngine {
                     }
                 }
 
-                results += CutterBatchFileResult(segment = seg, outputFile = produced!!)
+                results += CutterBatchFileResult(
+                    segment = seg,
+                    outputFile = produced!!,
+                    effectiveTitle = uniqueStem
+                )
             }
             if (localSrc.parentFile == batchDir) {
                 runCatching { localSrc.delete() }
