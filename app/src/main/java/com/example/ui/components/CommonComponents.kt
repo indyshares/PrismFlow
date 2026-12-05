@@ -219,21 +219,65 @@ fun MemoryTelemetryCard(
 @Composable
 fun MediaPlayerDialog(
     item: DownloadEntity,
-    onDismiss: () -> Unit,
+    playbackState: com.example.ui.ActivePlaybackUiState,
+    player: androidx.media3.common.Player?,
+    audioFxState: com.example.engine.PlaybackAudioFxState,
+    onMinimize: () -> Unit,
+    onStopClose: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onSkipBy: (Long) -> Unit,
+    onPreviousTrack: () -> Unit,
+    onNextTrack: () -> Unit,
+    onJumpToTrack: (Int) -> Unit,
+    onCycleRepeatMode: () -> Unit,
+    onSetSpeed: (Float) -> Unit,
+    onToggleMute: () -> Unit,
+    onToggleEq: (Boolean) -> Unit,
+    onBandGainChange: (Int, Float) -> Unit,
+    onBassStrengthChange: (Float) -> Unit,
+    onApplyPreset: (com.example.engine.PlaybackEqPreset) -> Unit,
     onOpenWith: (DownloadEntity) -> Unit,
     onShare: (DownloadEntity) -> Unit
 ) {
     if (isAudioDownload(item)) {
         AudioPlayerDialog(
             item = item,
-            onDismiss = onDismiss,
+            playbackState = playbackState,
+            audioFxState = audioFxState,
+            onMinimize = onMinimize,
+            onStopClose = onStopClose,
+            onTogglePlayPause = onTogglePlayPause,
+            onSeekTo = onSeekTo,
+            onSkipBy = onSkipBy,
+            onPreviousTrack = onPreviousTrack,
+            onNextTrack = onNextTrack,
+            onJumpToTrack = onJumpToTrack,
+            onCycleRepeatMode = onCycleRepeatMode,
+            onSetSpeed = onSetSpeed,
+            onToggleEq = onToggleEq,
+            onBandGainChange = onBandGainChange,
+            onBassStrengthChange = onBassStrengthChange,
+            onApplyPreset = onApplyPreset,
             onOpenWith = onOpenWith,
             onShare = onShare
         )
     } else {
         VideoPlayerDialog(
             item = item,
-            onDismiss = onDismiss,
+            playbackState = playbackState,
+            player = player,
+            onMinimize = onMinimize,
+            onStopClose = onStopClose,
+            onTogglePlayPause = onTogglePlayPause,
+            onSeekTo = onSeekTo,
+            onSkipBy = onSkipBy,
+            onPreviousTrack = onPreviousTrack,
+            onNextTrack = onNextTrack,
+            onJumpToTrack = onJumpToTrack,
+            onCycleRepeatMode = onCycleRepeatMode,
+            onSetSpeed = onSetSpeed,
+            onToggleMute = onToggleMute,
             onOpenWith = onOpenWith,
             onShare = onShare
         )

@@ -40,6 +40,8 @@
     <string name="search_surface_feed">ค้นหาโอเพนซอร์ส</string>
     <string name="search_surface_browser">เบราว์เซอร์ในตัว</string>
     <string name="search_input_hint">พิมพ์ชื่อเพลง คลิป หรือศิลปิน…</string>
+    <string name="search_input_hint_platform">ค้นหาบน %1$s…</string>
+    <string name="search_searching_platform">กำลังค้นหาบน %1$s…</string>
     <string name="search_go">ค้นหา</string>
     <string name="search_empty_hint">พิมพ์คำค้นหาก่อนเริ่มค้นหาออนไลน์</string>
     <string name="search_no_results">ไม่พบผลลัพธ์ ลองสลับไปใช้เบราว์เซอร์ในตัว</string>
@@ -216,6 +218,18 @@
     <string name="player_loop_off">เล่นวน: ปิด</string>
     <string name="player_fullscreen">เต็มจอ</string>
     <string name="player_exit_fullscreen">ย่อจอ</string>
+    <string name="player_previous_track">รายการก่อนหน้า</string>
+    <string name="player_next_track">รายการถัดไป</string>
+    <string name="player_minimize_bg">ย่อลงเล่นพื้นหลัง</string>
+    <string name="player_stop_close">หยุดเล่นและปิด</string>
+    <string name="player_repeat_off">เล่นต่อเนื่อง: จบโฟลเดอร์</string>
+    <string name="player_repeat_all">เล่นวน: ทั้งโฟลเดอร์</string>
+    <string name="player_repeat_one">เล่นวน: ซ้ำไฟล์นี้</string>
+    <string name="player_folder_queue_label">คิวโฟลเดอร์ (%1$d/%2$d) • %3$s</string>
+    <string name="player_up_next">รายการถัดไปในโฟลเดอร์เดียวกัน</string>
+    <string name="player_background_audio_badge">เล่นพื้นหลัง &amp; แถบแจ้งเตือนพร้อมใช้</string>
+    <string name="notif_channel_playback_name">เครื่องเล่นสื่อพื้นหลัง</string>
+    <string name="notif_channel_playback_desc">ควบคุมการเล่นเพลงและวิดีโอพื้นหลัง พร้อมเลื่อนเพลงถัดไปในโฟลเดอร์</string>
 
     <string name="engine_language_title">ภาษาของแอป (Language)</string>
     <string name="engine_language_sub">สลับภาษาไทยและภาษาอังกฤษได้ทันที</string>

@@ -1,11 +1,18 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.ComponentName
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.annotation.StringRes
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
 import com.example.FluxDlApplication
 import com.example.R
 import com.example.data.db.DownloadEntity
@@ -37,14 +44,24 @@ import com.example.engine.DjMixerEngine
 import com.example.engine.EditorAspectRatio
 import com.example.engine.EditorOutputFormat
 import com.example.engine.EditorVideoFilter
+import com.example.engine.FolderPlaybackQueue
+import com.example.engine.FolderQueueResult
 import com.example.engine.InteractiveStemsSession
 import com.example.engine.LiveStemPreviewPlayer
 import com.example.engine.MediaEditorEngine
 import com.example.engine.MidiInstrumentPreset
 import com.example.engine.OpenSourceAudioProcessor
+import com.example.engine.PlaybackAudioFxState
+import com.example.engine.PlaybackEqPreset
+import com.example.engine.PrismPlaybackService
 import com.example.engine.TextLayer
 import com.example.engine.TimelineClip
+import com.example.ui.components.isMidiDownload
+import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -58,6 +75,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.URLDecoder
 import java.net.URLEncoder
 
 enum class StudioEditorTab {
@@ -197,6 +215,23 @@ enum class LibrarySortField {
     TYPE_ASC
 }
 
+data class ActivePlaybackUiState(
+    val activeItem: DownloadEntity? = null,
+    val queueItems: List<DownloadEntity> = emptyList(),
+    val currentIndex: Int = 0,
+    val folderName: String = "",
+    val isDialogExpanded: Boolean = false,
+    val isPlaying: Boolean = false,
+    val currentPositionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val playbackSpeed: Float = 1.0f,
+    val isMuted: Boolean = false,
+    val hasPrevious: Boolean = false,
+    val hasNext: Boolean = false,
+    val isMidiFallback: Boolean = false
+)
+
 class FluxViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as FluxDlApplication
     private val dao = app.database.downloadDao()
@@ -246,12 +281,27 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _onlineSearch = MutableStateFlow(OnlineSearchUiState())
     val onlineSearch: StateFlow<OnlineSearchUiState> = _onlineSearch.asStateFlow()
+    private var onlineSearchJob: Job? = null
+    private var lastSearchedSignature: String? = null
 
     private val _analysisState = MutableStateFlow<AnalysisUiState>(AnalysisUiState.Idle)
     val analysisState: StateFlow<AnalysisUiState> = _analysisState.asStateFlow()
 
     private val _playingItem = MutableStateFlow<DownloadEntity?>(null)
     val playingItem: StateFlow<DownloadEntity?> = _playingItem.asStateFlow()
+
+    private val _activePlayback = MutableStateFlow(ActivePlaybackUiState())
+    val activePlayback: StateFlow<ActivePlaybackUiState> = _activePlayback.asStateFlow()
+
+    private val _playbackPlayer = MutableStateFlow<Player?>(null)
+    val playbackPlayer: StateFlow<Player?> = _playbackPlayer.asStateFlow()
+
+    val playbackAudioFx: StateFlow<PlaybackAudioFxState> = PrismPlaybackService.audioFxState
+
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var mediaController: MediaController? = null
+    private var pendingPlayQueue: FolderQueueResult? = null
+    private var playbackTickerJob: Job? = null
 
     private val _isExpandingPlaylist = MutableStateFlow(false)
     val isExpandingPlaylist: StateFlow<Boolean> = _isExpandingPlaylist.asStateFlow()
@@ -290,6 +340,9 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
                 resolution = initial.defaultResolution,
                 useAria2c = initial.useAria2c
             )
+            if (PrismPlaybackService.hasActiveSession()) {
+                ensureMediaControllerConnected()
+            }
         }
     }
 
@@ -306,7 +359,23 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setSearchSurfaceMode(mode: SearchSurfaceMode) {
-        _onlineSearch.value = _onlineSearch.value.copy(surfaceMode = mode)
+        val current = _onlineSearch.value
+        val inferredQuery = if (mode == SearchSurfaceMode.SEARCH_FEED && current.query.isBlank()) {
+            extractQueryFromSearchUrl(current.browserCurrentUrl).orEmpty()
+        } else {
+            current.query
+        }
+        _onlineSearch.value = current.copy(
+            surfaceMode = mode,
+            query = inferredQuery,
+            errorMessage = null
+        )
+        if (mode == SearchSurfaceMode.SEARCH_FEED && inferredQuery.isNotBlank()) {
+            val sig = "${current.selectedPlatform.name}|${inferredQuery.trim()}"
+            if (current.results.isEmpty() || lastSearchedSignature != sig) {
+                runOnlineSearch()
+            }
+        }
     }
 
     fun setSearchQuery(query: String) {
@@ -330,17 +399,26 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
                 SearchPlatform.WEB -> "https://duckduckgo.com/"
             }
         }
-        val nextSurface = if (!platform.supportsDirectYtDlpSearch) {
-            SearchSurfaceMode.BUILT_IN_BROWSER
-        } else {
-            current.surfaceMode
-        }
+        val platformChanged = current.selectedPlatform != platform
+        onlineSearchJob?.cancel()
         _onlineSearch.value = current.copy(
             selectedPlatform = platform,
-            surfaceMode = nextSurface,
+            isSearching = false,
+            results = if (platformChanged) emptyList() else current.results,
             browserCurrentUrl = targetPage,
             errorMessage = null
         )
+        if (platformChanged && current.surfaceMode == SearchSurfaceMode.SEARCH_FEED && q.isNotBlank()) {
+            runOnlineSearch()
+        }
+    }
+
+    private fun extractQueryFromSearchUrl(url: String): String? {
+        val match = Regex("""[?&](?:search_query|q|keyword|search)=([^&#]+)""", RegexOption.IGNORE_CASE).find(url)
+            ?: return null
+        return runCatching { URLDecoder.decode(match.groupValues[1], "UTF-8").trim() }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
     }
 
     fun updateBrowserPageState(url: String, title: String) {
@@ -468,11 +546,11 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        // Update built-in browser destination URL as well so user can switch seamlessly between Feed and Browser
+        // Update built-in browser destination URL as well so user can switch seamlessly between Open Search and Browser
         val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
         val browserSearchUrl = String.format(st.selectedPlatform.searchPageTemplate, encoded)
 
-        if (st.surfaceMode == SearchSurfaceMode.BUILT_IN_BROWSER || !st.selectedPlatform.supportsDirectYtDlpSearch) {
+        if (st.surfaceMode == SearchSurfaceMode.BUILT_IN_BROWSER) {
             _onlineSearch.value = st.copy(
                 surfaceMode = SearchSurfaceMode.BUILT_IN_BROWSER,
                 browserCurrentUrl = browserSearchUrl
@@ -480,13 +558,18 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        viewModelScope.launch {
+        val targetPlatform = st.selectedPlatform
+        onlineSearchJob?.cancel()
+        onlineSearchJob = viewModelScope.launch {
             _onlineSearch.value = _onlineSearch.value.copy(
                 isSearching = true,
                 errorMessage = null,
                 browserCurrentUrl = browserSearchUrl
             )
-            val res = extractorEngine.searchOnline(cleanQuery, st.selectedPlatform, limit = 15)
+            val res = extractorEngine.searchOnline(cleanQuery, targetPlatform, limit = 15)
+            // Guard against stale platform switch
+            if (_onlineSearch.value.selectedPlatform != targetPlatform) return@launch
+            lastSearchedSignature = "${targetPlatform.name}|$cleanQuery"
             _onlineSearch.value = res.fold(
                 onSuccess = { items ->
                     _onlineSearch.value.copy(
@@ -1039,11 +1122,285 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openPlayer(item: DownloadEntity) {
-        _playingItem.value = item
+        val folderName = if (item.folderId == null) {
+            lMsg(R.string.lib_root_folder)
+        } else {
+            libraryFolders.value.firstOrNull { it.id == item.folderId }?.name ?: lMsg(R.string.lib_root_folder)
+        }
+
+        if (isMidiDownload(item)) {
+            mediaController?.pause()
+            _playingItem.value = item
+            _activePlayback.value = ActivePlaybackUiState(
+                activeItem = item,
+                queueItems = listOf(item),
+                currentIndex = 0,
+                folderName = folderName,
+                isDialogExpanded = true,
+                isPlaying = true,
+                durationMs = (item.durationSec * 1000L).coerceAtLeast(0L),
+                isMidiFallback = true
+            )
+            return
+        }
+
+        val queueResult = FolderPlaybackQueue.build(
+            clickedItem = item,
+            completedItems = completedItems.value,
+            folders = libraryFolders.value,
+            sortField = _librarySortField.value,
+            rootFolderName = lMsg(R.string.lib_root_folder)
+        )
+        val initialItem = queueResult.items.getOrElse(queueResult.startIndex) { item }
+        pendingPlayQueue = queueResult
+
+        _playingItem.value = initialItem
+        _activePlayback.value = ActivePlaybackUiState(
+            activeItem = initialItem,
+            queueItems = queueResult.items,
+            currentIndex = queueResult.startIndex,
+            folderName = queueResult.folderName,
+            isDialogExpanded = true,
+            isPlaying = true,
+            currentPositionMs = 0L,
+            durationMs = (initialItem.durationSec * 1000L).coerceAtLeast(0L),
+            repeatMode = mediaController?.repeatMode ?: Player.REPEAT_MODE_OFF,
+            playbackSpeed = mediaController?.playbackParameters?.speed ?: 1.0f,
+            isMuted = (mediaController?.volume ?: 1f) <= 0.01f,
+            hasPrevious = queueResult.startIndex > 0,
+            hasNext = queueResult.startIndex < queueResult.items.lastIndex,
+            isMidiFallback = false
+        )
+
+        val controller = mediaController
+        if (controller != null) {
+            applyPendingQueueToController(controller)
+        } else {
+            ensureMediaControllerConnected()
+        }
+    }
+
+    fun minimizePlayer() {
+        val curr = _activePlayback.value
+        if (curr.isMidiFallback) {
+            closePlayer()
+            return
+        }
+        if (curr.activeItem != null) {
+            _activePlayback.value = curr.copy(isDialogExpanded = false)
+        }
+    }
+
+    fun reopenActivePlayer() {
+        val curr = _activePlayback.value
+        if (curr.activeItem != null) {
+            _activePlayback.value = curr.copy(isDialogExpanded = true)
+        }
     }
 
     fun closePlayer() {
+        stopBackgroundPlayback()
+    }
+
+    fun stopBackgroundPlayback() {
+        pendingPlayQueue = null
+        playbackTickerJob?.cancel()
+        playbackTickerJob = null
+        runCatching {
+            mediaController?.stop()
+            mediaController?.clearMediaItems()
+        }
+        PrismPlaybackService.stopPlaybackService()
         _playingItem.value = null
+        _activePlayback.value = ActivePlaybackUiState()
+    }
+
+    fun togglePlaybackPlayPause() {
+        val controller = mediaController ?: return
+        if (controller.isPlaying) controller.pause() else controller.play()
+    }
+
+    fun seekPlaybackTo(positionMs: Long) {
+        val controller = mediaController ?: return
+        val maxDur = _activePlayback.value.durationMs
+        val clamped = if (maxDur > 0L) positionMs.coerceIn(0L, maxDur) else positionMs.coerceAtLeast(0L)
+        controller.seekTo(clamped)
+        _activePlayback.value = _activePlayback.value.copy(currentPositionMs = clamped)
+    }
+
+    fun skipPlaybackBy(deltaMs: Long) {
+        val controller = mediaController ?: return
+        seekPlaybackTo(controller.currentPosition + deltaMs)
+    }
+
+    fun playNextInFolder() {
+        val controller = mediaController ?: return
+        if (controller.hasNextMediaItem()) {
+            controller.seekToNextMediaItem()
+            controller.play()
+        }
+    }
+
+    fun playPreviousInFolder() {
+        val controller = mediaController ?: return
+        if (controller.hasPreviousMediaItem()) {
+            controller.seekToPreviousMediaItem()
+            controller.play()
+        } else if (controller.currentPosition > 3000L) {
+            controller.seekTo(0L)
+        }
+    }
+
+    fun jumpToFolderQueueIndex(index: Int) {
+        val controller = mediaController ?: return
+        val curr = _activePlayback.value
+        if (index in curr.queueItems.indices) {
+            controller.seekToDefaultPosition(index)
+            controller.play()
+        }
+    }
+
+    fun cyclePlaybackRepeatMode() {
+        val controller = mediaController ?: return
+        val nextMode = when (controller.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+        controller.repeatMode = nextMode
+        syncPlaybackStateFromController(controller)
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val controller = mediaController ?: return
+        controller.setPlaybackSpeed(speed)
+        _activePlayback.value = _activePlayback.value.copy(playbackSpeed = speed)
+    }
+
+    fun togglePlaybackMute() {
+        val controller = mediaController ?: return
+        val nowMuted = controller.volume > 0.01f
+        controller.volume = if (nowMuted) 0f else 1f
+        _activePlayback.value = _activePlayback.value.copy(isMuted = nowMuted)
+    }
+
+    fun setPlaybackEqEnabled(enabled: Boolean) = PrismPlaybackService.setEqEnabled(enabled)
+    fun setPlaybackEqBand(bandIdx: Int, normalized: Float) = PrismPlaybackService.setBandGain(bandIdx, normalized)
+    fun setPlaybackBassStrength(normalized: Float) = PrismPlaybackService.setBassStrength(normalized)
+    fun applyPlaybackEqPreset(preset: PlaybackEqPreset) = PrismPlaybackService.applyEqPreset(preset)
+
+    private fun ensureMediaControllerConnected() {
+        if (controllerFuture != null) return
+        val token = SessionToken(app, ComponentName(app, PrismPlaybackService::class.java))
+        val future = MediaController.Builder(app, token).buildAsync()
+        controllerFuture = future
+        future.addListener(
+            {
+                val controller = runCatching { future.get() }.getOrNull() ?: return@addListener
+                mediaController = controller
+                _playbackPlayer.value = controller
+                controller.addListener(mediaControllerListener)
+                if (pendingPlayQueue != null) {
+                    applyPendingQueueToController(controller)
+                } else {
+                    syncPlaybackStateFromController(controller)
+                }
+            },
+            ContextCompat.getMainExecutor(app)
+        )
+    }
+
+    private fun applyPendingQueueToController(controller: MediaController) {
+        val pending = pendingPlayQueue ?: return
+        pendingPlayQueue = null
+        val mediaItems = FolderPlaybackQueue.toMediaItems(pending.items, pending.folderName)
+        controller.setMediaItems(mediaItems, pending.startIndex, 0L)
+        controller.prepare()
+        controller.play()
+        startPlaybackTicker()
+        syncPlaybackStateFromController(controller)
+    }
+
+    private fun startPlaybackTicker() {
+        playbackTickerJob?.cancel()
+        playbackTickerJob = viewModelScope.launch {
+            while (isActive) {
+                val controller = mediaController ?: break
+                if (_activePlayback.value.activeItem != null && !_activePlayback.value.isMidiFallback) {
+                    val dur = if (controller.duration > 0L && controller.duration != C.TIME_UNSET) {
+                        controller.duration
+                    } else {
+                        _activePlayback.value.durationMs
+                    }
+                    _activePlayback.value = _activePlayback.value.copy(
+                        currentPositionMs = controller.currentPosition.coerceAtLeast(0L),
+                        durationMs = dur,
+                        isPlaying = controller.isPlaying
+                    )
+                }
+                delay(250L)
+            }
+        }
+    }
+
+    private fun syncPlaybackStateFromController(controller: MediaController) {
+        val curr = _activePlayback.value
+        val itemCount = controller.mediaItemCount
+        if (itemCount == 0 && !curr.isMidiFallback) {
+            return
+        }
+        val idx = controller.currentMediaItemIndex.coerceAtLeast(0)
+        val mediaIdLong = controller.currentMediaItem?.mediaId?.toLongOrNull()
+        val matchedItem = curr.queueItems.firstOrNull { it.id == mediaIdLong }
+            ?: curr.queueItems.getOrNull(idx)
+            ?: completedItems.value.firstOrNull { it.id == mediaIdLong }
+            ?: curr.activeItem
+
+        val dur = if (controller.duration > 0L && controller.duration != C.TIME_UNSET) {
+            controller.duration
+        } else {
+            ((matchedItem?.durationSec ?: 0L) * 1000L).coerceAtLeast(0L)
+        }
+
+        _playingItem.value = matchedItem
+        _activePlayback.value = curr.copy(
+            activeItem = matchedItem,
+            currentIndex = idx.coerceIn(0, (curr.queueItems.size - 1).coerceAtLeast(0)),
+            isPlaying = controller.isPlaying,
+            currentPositionMs = controller.currentPosition.coerceAtLeast(0L),
+            durationMs = dur,
+            repeatMode = controller.repeatMode,
+            playbackSpeed = controller.playbackParameters.speed,
+            isMuted = controller.volume <= 0.01f,
+            hasPrevious = controller.hasPreviousMediaItem(),
+            hasNext = controller.hasNextMediaItem()
+        )
+    }
+
+    private val mediaControllerListener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            mediaController?.let(::syncPlaybackStateFromController)
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            mediaController?.let(::syncPlaybackStateFromController)
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            mediaController?.let(::syncPlaybackStateFromController)
+        }
+
+        override fun onRepeatModeChanged(repeatMode: Int) {
+            mediaController?.let(::syncPlaybackStateFromController)
+        }
+
+        override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
+            mediaController?.let(::syncPlaybackStateFromController)
+        }
+
+        override fun onVolumeChanged(volume: Float) {
+            mediaController?.let(::syncPlaybackStateFromController)
+        }
     }
 
     fun setMaxConcurrentDownloads(value: Int) = viewModelScope.launch {
@@ -2349,6 +2706,11 @@ class FluxViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        playbackTickerJob?.cancel()
+        mediaController?.removeListener(mediaControllerListener)
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
+        mediaController = null
         releaseActiveStemsSession()
         super.onCleared()
     }

@@ -40,6 +40,8 @@
     <string name="search_surface_feed">Open Search</string>
     <string name="search_surface_browser">Built-in Browser</string>
     <string name="search_input_hint">Search music, video, podcast…</string>
+    <string name="search_input_hint_platform">Search on %1$s…</string>
+    <string name="search_searching_platform">Searching %1$s…</string>
     <string name="search_go">Search</string>
     <string name="search_empty_hint">Enter keywords to search online media</string>
     <string name="search_no_results">No results matched. Try Built-in Browser.</string>
@@ -216,6 +218,18 @@
     <string name="player_loop_off">Loop: Off</string>
     <string name="player_fullscreen">Fullscreen</string>
     <string name="player_exit_fullscreen">Exit Fullscreen</string>
+    <string name="player_previous_track">Previous Track</string>
+    <string name="player_next_track">Next Track</string>
+    <string name="player_minimize_bg">Minimize (Background Play)</string>
+    <string name="player_stop_close">Stop Playback</string>
+    <string name="player_repeat_off">Repeat: Off</string>
+    <string name="player_repeat_all">Repeat: Folder</string>
+    <string name="player_repeat_one">Repeat: One</string>
+    <string name="player_folder_queue_label">Folder Queue (%1$d/%2$d) • %3$s</string>
+    <string name="player_up_next">Up Next in Folder</string>
+    <string name="player_background_audio_badge">Background &amp; Notification Active</string>
+    <string name="notif_channel_playback_name">Media Player</string>
+    <string name="notif_channel_playback_desc">Background audio and video playback controls with next/previous in folder</string>
 
     <string name="engine_language_title">App Language</string>
     <string name="engine_language_sub">Switch UI between English and Thai immediately</string>

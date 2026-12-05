@@ -35,12 +35,28 @@ object CookieBridge {
         return runCatching {
             val cm = CookieManager.getInstance()
             val urlsToProbe = buildList {
-                add(targetUrl)
                 val host = runCatching { URI(targetUrl).host?.lowercase().orEmpty() }.getOrDefault("")
-                if (host.contains("youtube") || host.contains("youtu.be") || targetUrl.startsWith("ytsearch")) {
-                    addAll(YOUTUBE_COOKIE_URLS)
-                } else if (host.isNotBlank()) {
-                    add("https://$host")
+                when {
+                    targetUrl.startsWith("ytsearch", ignoreCase = true) ||
+                        host.contains("youtube") ||
+                        host.contains("youtu.be") -> {
+                        if (host.isNotBlank()) add(targetUrl)
+                        addAll(YOUTUBE_COOKIE_URLS)
+                    }
+                    targetUrl.startsWith("scsearch", ignoreCase = true) ||
+                        host.contains("soundcloud") -> {
+                        add("https://m.soundcloud.com")
+                        add("https://soundcloud.com")
+                    }
+                    targetUrl.startsWith("bilisearch", ignoreCase = true) ||
+                        host.contains("bilibili") -> {
+                        add("https://m.bilibili.com")
+                        add("https://www.bilibili.com")
+                    }
+                    host.isNotBlank() -> {
+                        add(targetUrl)
+                        add("https://$host")
+                    }
                 }
             }.distinct()
 

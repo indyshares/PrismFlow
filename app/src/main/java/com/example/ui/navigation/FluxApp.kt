@@ -9,10 +9,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
@@ -72,6 +74,7 @@ import com.example.ui.components.LiquidAmbientBackdrop
 import com.example.ui.components.LiquidFloatingNavBar
 import com.example.ui.components.LiquidNavItem
 import com.example.ui.components.MediaPlayerDialog
+import com.example.ui.components.MiniNowPlayingBar
 import com.example.ui.components.isAudioDownload
 import com.example.ui.lStr
 import com.example.ui.screens.CaptureScreen
@@ -123,7 +126,9 @@ fun FluxApp(viewModel: FluxViewModel) {
     val libraryFolders by viewModel.libraryFolders.collectAsStateWithLifecycle()
     val libraryViewMode by viewModel.libraryViewMode.collectAsStateWithLifecycle()
     val librarySortField by viewModel.librarySortField.collectAsStateWithLifecycle()
-    val playingItem by viewModel.playingItem.collectAsStateWithLifecycle()
+    val activePlayback by viewModel.activePlayback.collectAsStateWithLifecycle()
+    val playbackPlayer by viewModel.playbackPlayer.collectAsStateWithLifecycle()
+    val playbackAudioFx by viewModel.playbackAudioFx.collectAsStateWithLifecycle()
     val isExpandingPlaylist by viewModel.isExpandingPlaylist.collectAsStateWithLifecycle()
     val queueViewMode by viewModel.queueViewMode.collectAsStateWithLifecycle()
     val studioEditorState by viewModel.studioEditor.collectAsStateWithLifecycle()
@@ -439,7 +444,10 @@ fun FluxApp(viewModel: FluxViewModel) {
                                             sortField = librarySortField,
                                             onViewModeChange = viewModel::setLibraryViewMode,
                                             onSortFieldChange = viewModel::setLibrarySortField,
-                                            onPlayItem = viewModel::openPlayer,
+                                            onPlayItem = { entity ->
+                                                ensureNotificationPermissionIfNeeded()
+                                                viewModel.openPlayer(entity)
+                                            },
                                             onShareItems = ::shareMediaItems,
                                             onDeleteItems = viewModel::deleteLibraryItems,
                                             onRenameItem = viewModel::renameLibraryItem,
@@ -598,31 +606,73 @@ fun FluxApp(viewModel: FluxViewModel) {
                             }
                         }
 
-                        if (!useNavRail && !isFullScreenStudio && !isImeVisible) {
-                            val navItems = tabs.map { tab ->
-                                LiquidNavItem(
-                                    label = lStr(tab.labelRes),
-                                    selectedIcon = tab.selectedIcon,
-                                    unselectedIcon = tab.unselectedIcon,
-                                    testTag = tab.testTag,
-                                    badgeCount = if (tab.route is QueueRoute) activeQueueCount else 0
-                                )
+                        val showBottomNav = !useNavRail && !isFullScreenStudio && !isImeVisible
+                        val showMiniPlayer = activePlayback.activeItem != null &&
+                            !activePlayback.isDialogExpanded &&
+                            !isImeVisible &&
+                            !isDjRoute
+
+                        if (showBottomNav || showMiniPlayer) {
+                            Column(
+                                modifier = Modifier.align(Alignment.BottomCenter),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                if (showMiniPlayer) {
+                                    MiniNowPlayingBar(
+                                        playbackState = activePlayback,
+                                        onExpand = viewModel::reopenActivePlayer,
+                                        onTogglePlayPause = viewModel::togglePlaybackPlayPause,
+                                        onPreviousTrack = viewModel::playPreviousInFolder,
+                                        onNextTrack = viewModel::playNextInFolder,
+                                        onStopClose = viewModel::stopBackgroundPlayback,
+                                        modifier = if (showBottomNav) Modifier else Modifier.navigationBarsPadding()
+                                    )
+                                }
+                                if (showBottomNav) {
+                                    val navItems = tabs.map { tab ->
+                                        LiquidNavItem(
+                                            label = lStr(tab.labelRes),
+                                            selectedIcon = tab.selectedIcon,
+                                            unselectedIcon = tab.unselectedIcon,
+                                            testTag = tab.testTag,
+                                            badgeCount = if (tab.route is QueueRoute) activeQueueCount else 0
+                                        )
+                                    }
+                                    LiquidFloatingNavBar(
+                                        items = navItems,
+                                        selectedIndex = selectedTabIndex,
+                                        onSelect = { idx -> navigateToTab(tabs[idx].route) }
+                                    )
+                                }
                             }
-                            LiquidFloatingNavBar(
-                                items = navItems,
-                                selectedIndex = selectedTabIndex,
-                                onSelect = { idx -> navigateToTab(tabs[idx].route) },
-                                modifier = Modifier.align(Alignment.BottomCenter)
-                            )
                         }
 
-                        playingItem?.let { currentPlaying ->
-                            MediaPlayerDialog(
-                                item = currentPlaying,
-                                onDismiss = viewModel::closePlayer,
-                                onOpenWith = ::openWithExternalPlayer,
-                                onShare = ::shareMediaItem
-                            )
+                        if (activePlayback.isDialogExpanded) {
+                            activePlayback.activeItem?.let { currentPlaying ->
+                                MediaPlayerDialog(
+                                    item = currentPlaying,
+                                    playbackState = activePlayback,
+                                    player = playbackPlayer,
+                                    audioFxState = playbackAudioFx,
+                                    onMinimize = viewModel::minimizePlayer,
+                                    onStopClose = viewModel::stopBackgroundPlayback,
+                                    onTogglePlayPause = viewModel::togglePlaybackPlayPause,
+                                    onSeekTo = viewModel::seekPlaybackTo,
+                                    onSkipBy = viewModel::skipPlaybackBy,
+                                    onPreviousTrack = viewModel::playPreviousInFolder,
+                                    onNextTrack = viewModel::playNextInFolder,
+                                    onJumpToTrack = viewModel::jumpToFolderQueueIndex,
+                                    onCycleRepeatMode = viewModel::cyclePlaybackRepeatMode,
+                                    onSetSpeed = viewModel::setPlaybackSpeed,
+                                    onToggleMute = viewModel::togglePlaybackMute,
+                                    onToggleEq = viewModel::setPlaybackEqEnabled,
+                                    onBandGainChange = viewModel::setPlaybackEqBand,
+                                    onBassStrengthChange = viewModel::setPlaybackBassStrength,
+                                    onApplyPreset = viewModel::applyPlaybackEqPreset,
+                                    onOpenWith = ::openWithExternalPlayer,
+                                    onShare = ::shareMediaItem
+                                )
+                            }
                         }
                     }
                 }

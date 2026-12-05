@@ -610,6 +610,33 @@ fun CaptureScreen(
                             )
                         }
 
+                        if (searchState.isSearching) {
+                            item {
+                                LiquidGlassCard(
+                                    cornerRadius = 18.dp,
+                                    highlightAccent = extras.accentPrimary,
+                                    contentPadding = PaddingValues(14.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(20.dp),
+                                            strokeWidth = 2.4.dp,
+                                            color = extras.accentPrimary
+                                        )
+                                        Text(
+                                            text = lStr(R.string.search_searching_platform, searchState.selectedPlatform.displayName),
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         if (searchState.errorMessage != null) {
                             item {
                                 Surface(

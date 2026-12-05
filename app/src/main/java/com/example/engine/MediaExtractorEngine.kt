@@ -89,7 +89,9 @@ class MediaExtractorEngine(private val context: Context) {
     }
 
     /**
-     * Open-source online search powered by yt-dlp extractors (ytsearch / scsearch / bilisearch).
+     * Open-source online search scoped strictly to the selected [platform]:
+     * 1) Fast direct platform search via [OpenSourceSearchEngine] (YouTube, YT Music, SoundCloud, Bilibili, PeerTube, Archive.org, Open Web)
+     * 2) Automatic yt-dlp extractor fallback for ytsearch/scsearch/bilisearch when needed
      */
     suspend fun searchOnline(
         query: String,
@@ -101,23 +103,31 @@ class MediaExtractorEngine(private val context: Context) {
             return@withContext Result.failure(IllegalArgumentException("Empty search query"))
         }
 
-        val ready = ensureInitialized()
-        if (!ready) {
-            val msg = (_initState.value as? EngineInitState.Error)?.message ?: "Engine unavailable"
-            return@withContext Result.failure(IllegalStateException(msg))
+        val count = limit.coerceIn(1, 25)
+        val directResult = OpenSourceSearchEngine.search(cleanQuery, platform, count)
+        val directItems = directResult.getOrNull().orEmpty()
+        if (directItems.isNotEmpty()) {
+            return@withContext Result.success(directItems)
         }
 
-        val count = limit.coerceIn(1, 25)
         val searchExpr = when (platform) {
             SearchPlatform.YOUTUBE -> "ytsearch$count:$cleanQuery"
-            SearchPlatform.YOUTUBE_MUSIC -> "ytsearch$count:$cleanQuery official audio"
+            SearchPlatform.YOUTUBE_MUSIC -> "ytsearch$count:$cleanQuery"
             SearchPlatform.SOUNDCLOUD -> "scsearch$count:$cleanQuery"
             SearchPlatform.BILIBILI -> "bilisearch$count:$cleanQuery"
-            else -> "ytsearch$count:$cleanQuery"
+            SearchPlatform.PEERTUBE,
+            SearchPlatform.ARCHIVE,
+            SearchPlatform.WEB -> return@withContext directResult
+        }
+
+        val ready = ensureInitialized()
+        if (!ready) {
+            return@withContext directResult.takeIf { it.isFailure }
+                ?: Result.failure(IllegalStateException((_initState.value as? EngineInitState.Error)?.message ?: "Engine unavailable"))
         }
 
         val ytSearchDir = File(context.cacheDir, "yt_search_cookies").apply { mkdirs() }
-        runCatching {
+        val ytDlpResult = runCatching {
             val request = YoutubeDLRequest(searchExpr).apply {
                 addOption("--flat-playlist")
                 addOption("--dump-single-json")
@@ -159,7 +169,13 @@ class MediaExtractorEngine(private val context: Context) {
                         rawUrl.startsWith("https://", ignoreCase = true) -> rawUrl
                     entryId.isNotBlank() && (platform == SearchPlatform.YOUTUBE ||
                         platform == SearchPlatform.YOUTUBE_MUSIC ||
-                        ieKey.contains("youtube")) -> "https://www.youtube.com/watch?v=$entryId"
+                        ieKey.contains("youtube")) -> {
+                        if (platform == SearchPlatform.YOUTUBE_MUSIC) {
+                            "https://music.youtube.com/watch?v=$entryId"
+                        } else {
+                            "https://www.youtube.com/watch?v=$entryId"
+                        }
+                    }
                     else -> ""
                 }
                 if (resolvedUrl.isBlank()) continue
@@ -199,6 +215,14 @@ class MediaExtractorEngine(private val context: Context) {
                 )
             }
             results
+        }
+        val ytItems = ytDlpResult.getOrNull().orEmpty()
+        if (ytItems.isNotEmpty()) {
+            Result.success(ytItems)
+        } else if (ytDlpResult.isFailure && directResult.isFailure) {
+            directResult
+        } else {
+            ytDlpResult
         }
     }
 
@@ -484,9 +508,8 @@ class MediaExtractorEngine(private val context: Context) {
         request.addOption("--user-agent", MOBILE_USER_AGENT)
 
         val lower = targetUrl.lowercase()
-        val isYoutube = lower.contains("youtube.com") ||
-            lower.contains("youtu.be") ||
-            lower.startsWith("ytsearch")
+        val isSearchExpr = lower.startsWith("ytsearch") || lower.startsWith("scsearch") || lower.startsWith("bilisearch")
+        val isYoutube = (lower.contains("youtube.com") || lower.contains("youtu.be")) && !isSearchExpr
         if (isYoutube) {
             request.addOption("--extractor-args", "youtube:player_client=$youtubeClientProfile")
         }

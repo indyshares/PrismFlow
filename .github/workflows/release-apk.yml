@@ -114,8 +114,8 @@ jobs:
             | head -n 1 \
             | sed -E 's/.*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\1/')
 
-          VERSION_NAME="${VERSION_NAME:-1.3}"
-          VERSION_CODE="${VERSION_CODE:-4}"
+          VERSION_NAME="${VERSION_NAME:-1.4}"
+          VERSION_CODE="${VERSION_CODE:-5}"
 
           if [ -n "$TAG_OVERRIDE" ]; then
             TAG_NAME="$TAG_OVERRIDE"
@@ -206,13 +206,18 @@ jobs:
           - **Signing**: ${{ steps.build_apk.outputs.signing_mode }}
           - **SHA256**: `${{ steps.build_apk.outputs.apk_sha256 }}`
 
-          ## Highlights & Bug Fixes
-          - **PrismCut Studio (Multi-Track Video & Audio Editor)**: Rebranded from CapCut Studio; fixed mixed video+audio timeline compilation, canvas video stream synthesis for audio-only/video clips, audio overlay duration calculation (`duration=longest`), even dimensions (`yuv420p`) H.264 export, and text overlay timing.
-          - **Prism Batch Cutter**: Rebranded from Batch Cutter; replaced imprecise keyframe-snap stream copy with accurate pre-input `-ss`/`-t` FFmpeg cutting, collision-safe segment filenames, and failed output cleanup.
-          - **Unified Folder + File Library Browser**: Fixed header layout clipping (`From Device Files`) and upgraded all Studio/Editor/DJ Mix library pickers to show folders (`LibraryFolderEntity`) alongside files with subfolder navigation, breadcrumbs, and search.
-          - **Pro Open-Source Vocal/Music Separation (`JTransforms 3.2`)**: Added 4096-pt 75%-overlap STFT + 9-frame HPSS median decomposition + phase-coherence azimuth Wiener masking + soft limiter.
-          - **Interactive Vocal ↔ Music Balance Mixer**: Added slider (`-1.0` Vocal Solo / Mute Music ↔ `0.0` 50/50 ↔ `+1.0` Music Solo / Mute Vocal), `+/-` step controls, quick mute buttons, and real-time `AudioTrack` stem audition in Studio Audio Lab.
-          - **Anonymous YouTube Extraction & Smooth Search Browser**: Anonymous client profiles without login/cookies, hardware-accelerated WebView caching, and functional Dual-Deck DJ Mixer.
+          ## What's New in v1.4
+          - **Background Media3 Player, Lockscreen/Notification Panel & Same-Folder Continuous Queue**: Upgraded playback to a persistent `MediaSessionService` (`PrismPlaybackService`) with Android system notification & lockscreen media controls (Play/Pause, Previous, Next, Seek), audio focus + headphone-disconnect handling, persistent service-bound 5-band Equalizer & Bass Boost, floating `MiniNowPlayingBar` across tabs, and automatic same-folder continuous playlist queueing (`FolderPlaybackQueue`) matching your active library sort order.
+          - **100% Free Multi-Platform Open Search (`OpenSourceSearchEngine`)**: Replaced broken `ytsearch`-only routing with direct zero-key open-source search across all 7 platforms — YouTube (InnerTube), YouTube Music, SoundCloud, Bilibili, PeerTube (SepiaSearch), Internet Archive, and DuckDuckGo HTML/Lite — with instant platform/surface switching (`Explore / Search` vs `Media Player`) and fixed `CookieBridge` URL extraction.
+          - **Prism Batch Cutter (Mixed Video/Audio + Enter-Separated Batch Naming)**: Added dual naming modes (**Per-Slice** vs **Enter-Separated Name List** where each line becomes the exported filename in order, appending `_2`, `_3` only on duplicates), batch output folder targeting, global container selector (`MP4` / `MP3` / `M4A` / `WAV`), and per-slice Video vs Audio-Only toggles.
+
+          ## Bug Fixes & Stability
+          - **Zero-OOM Bounded-Memory Vocal Cut / Stem Separation (`OpenSourceAudioProcessor`)**: Fixed `OutOfMemoryError` (`50126864 byte allocation` crash during Vocal Cut) by replacing full-track RAM float/FFT buffers with a bounded sliding-window streaming DSP pipeline (~1.2 MB heap footprint), writing separated vocals & accompaniment directly to disk (`InteractiveStemsSession`), reusing scratch buffers, disabling unused stereo/transient allocations during vocal removal, and enabling `android:largeHeap="true"`.
+          - **Media3 Audio Playback & Notification Reliability**: Excluded `.mid` Standard MIDI files from ExoPlayer folder playlists and added notification tap deep-linking back into the active player sheet.
+
+          ## Included Platform & Studio Capabilities
+          - **PrismCut Studio & Audio Lab**: Multi-track video/audio timeline editing, text overlays, `JTransforms 3.2` STFT/HPSS/Wiener vocal & accompaniment separation, interactive Vocal ↔ Music Balance Mixer, and PrismDeck Dual-Deck DJ Mixer.
+          - **Unified Folder + File Library Browser**: Unified `LibraryFolderEntity` + media picker across Library, Studio, Batch Cutter, and DJ Mix with subfolder navigation and search.
 
           ## Build Details
           - **Version**: `${{ steps.version.outputs.version_name }}` (`versionCode ${{ steps.version.outputs.version_code }}`)

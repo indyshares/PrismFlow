@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.fluxdl.qvxwkp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 4
-    versionName = "1.3"
+    versionCode = 5
+    versionName = "1.4"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     ndk {
@@ -123,6 +123,7 @@ dependencies {
   implementation(libs.androidx.media3.exoplayer.dash)
   implementation(libs.androidx.media3.exoplayer.hls)
   implementation(libs.androidx.media3.ui)
+  implementation(libs.androidx.media3.session)
   implementation(libs.jtransforms)
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)

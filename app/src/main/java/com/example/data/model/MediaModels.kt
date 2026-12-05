@@ -64,9 +64,9 @@ enum class SearchPlatform(
     YOUTUBE_MUSIC("YT Music", "YTM", "https://music.youtube.com/search?q=%s", true),
     SOUNDCLOUD("SoundCloud", "SC", "https://m.soundcloud.com/search?q=%s", true),
     BILIBILI("Bilibili", "BILI", "https://search.bilibili.com/all?keyword=%s", true),
-    PEERTUBE("PeerTube", "PT", "https://sepiasearch.org/search?search=%s", false),
-    ARCHIVE("Archive.org", "ARC", "https://archive.org/search?query=%s", false),
-    WEB("Open Web", "WEB", "https://duckduckgo.com/?q=%s", false)
+    PEERTUBE("PeerTube", "PT", "https://sepiasearch.org/search?search=%s", true),
+    ARCHIVE("Archive.org", "ARC", "https://archive.org/search?query=%s", true),
+    WEB("Open Web", "WEB", "https://duckduckgo.com/?q=%s", true)
 }
 
 data class OnlineSearchResult(

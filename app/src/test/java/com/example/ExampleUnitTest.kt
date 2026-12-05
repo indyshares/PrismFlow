@@ -517,6 +517,54 @@ class ExampleUnitTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun allSearchPlatformsSupportOpenSearchAndHaveSearchTemplates() {
+        val platforms = com.example.data.model.SearchPlatform.entries
+        assertTrue(platforms.all { it.supportsDirectYtDlpSearch })
+        assertTrue(com.example.data.model.SearchPlatform.YOUTUBE.searchPageTemplate.contains("youtube.com"))
+        assertTrue(com.example.data.model.SearchPlatform.YOUTUBE_MUSIC.searchPageTemplate.contains("music.youtube.com"))
+        assertTrue(com.example.data.model.SearchPlatform.SOUNDCLOUD.searchPageTemplate.contains("soundcloud.com"))
+        assertTrue(com.example.data.model.SearchPlatform.BILIBILI.searchPageTemplate.contains("bilibili.com"))
+        assertTrue(com.example.data.model.SearchPlatform.PEERTUBE.searchPageTemplate.contains("sepiasearch.org"))
+        assertTrue(com.example.data.model.SearchPlatform.ARCHIVE.searchPageTemplate.contains("archive.org"))
+        assertTrue(com.example.data.model.SearchPlatform.WEB.searchPageTemplate.contains("duckduckgo.com"))
+    }
+
+    @Test
+    fun openSourceSearchParsesDuckDuckGoHtmlBalancedJsonAndDurations() {
+        val ddgHtml = """
+            <html><body>
+              <div class="result">
+                <a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Dabc123&amp;rut=1">Amazing <b>Thai</b> Song &amp; Live</a>
+              </div>
+              <div class="result">
+                <a class="result-link" href="https://vimeo.com/123456">Indie Short Film</a>
+              </div>
+              <div class="result">
+                <a class="result__a" href="https://duckduckgo.com/y.js?ad=1">Sponsored Ad</a>
+              </div>
+            </body></html>
+        """.trimIndent()
+
+        val webResults = com.example.engine.OpenSourceSearchEngine.parseDuckDuckGoHtml(ddgHtml, 10)
+        assertEquals(2, webResults.size)
+        assertEquals("https://www.youtube.com/watch?v=abc123", webResults[0].url)
+        assertEquals("Amazing Thai Song & Live", webResults[0].title)
+        assertEquals("https://vimeo.com/123456", webResults[1].url)
+        assertEquals("Indie Short Film", webResults[1].title)
+
+        val scriptHtml = """<script>var ytInitialData = {"contents":{"title":"hello {world}"}};</script>"""
+        assertEquals(
+            """{"contents":{"title":"hello {world}"}}""",
+            com.example.engine.OpenSourceSearchEngine.extractBalancedJsonAssignment(scriptHtml, "ytInitialData")
+        )
+
+        assertEquals(225L, com.example.engine.OpenSourceSearchEngine.parseDurationTextToSeconds("3:45"))
+        assertEquals(3723L, com.example.engine.OpenSourceSearchEngine.parseDurationTextToSeconds("1:02:03"))
+        assertEquals(0L, com.example.engine.OpenSourceSearchEngine.parseDurationTextToSeconds("LIVE"))
+    }
 }
+
 
 

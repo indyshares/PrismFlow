@@ -186,7 +186,7 @@ internal fun OnlineSearchHeaderCard(
                 SegmentedButton(
                     selected = selected,
                     onClick = { onSearchSurfaceChange(surface) },
-                    enabled = surface == SearchSurfaceMode.BUILT_IN_BROWSER || searchState.selectedPlatform.supportsDirectYtDlpSearch,
+                    enabled = true,
                     shape = SegmentedButtonDefaults.itemShape(idx, SearchSurfaceMode.entries.size),
                     colors = segColors,
                     icon = {
@@ -233,7 +233,13 @@ internal fun OnlineSearchHeaderCard(
                         focusedTextColor = MaterialTheme.colorScheme.onSurface,
                         unfocusedTextColor = MaterialTheme.colorScheme.onSurface
                     ),
-                    placeholder = { Text(lStr(R.string.search_input_hint), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    placeholder = {
+                        Text(
+                            text = lStr(R.string.search_input_hint_platform, searchState.selectedPlatform.displayName),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     trailingIcon = {
                         if (searchState.query.isNotEmpty()) {
                             IconButton(onClick = { onSearchQueryChange("") }) {
