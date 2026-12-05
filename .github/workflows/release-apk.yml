@@ -37,11 +37,34 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Set up & Verify Android SDK
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_DIR" ]; then
+            echo "::error::Android SDK directory not found at $SDK_DIR"
+            exit 1
+          fi
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
 
-      - name: Accept Android SDK Licenses
-        run: yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          SDKMANAGER=$(find "$SDK_DIR/cmdline-tools" -type f -name "sdkmanager" 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER=$(command -v sdkmanager || true)
+          fi
+
+          if [ -n "$SDKMANAGER" ]; then
+            echo "Using sdkmanager: $SDKMANAGER"
+            set +o pipefail
+            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+            set -o pipefail
+            "$SDKMANAGER" --install "platform-tools" >/dev/null 2>&1 || true
+          else
+            echo "sdkmanager not found; writing standard Android SDK license files."
+            mkdir -p "$SDK_DIR/licenses"
+            printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee" > "$SDK_DIR/licenses/android-sdk-license"
+            printf "\n84831b9409646a918e30573bab4c9c91346d8abd" > "$SDK_DIR/licenses/android-sdk-preview-license"
+          fi
+          echo "Android SDK ready at $SDK_DIR"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -94,12 +117,7 @@ jobs:
           echo "Version: ${VERSION_NAME} (code ${VERSION_CODE}) -> Tag: ${TAG_NAME}"
 
       - name: Run Unit & Robolectric Tests
-        run: |
-          if [ -f "./build.sh" ]; then
-            ./build.sh test
-          else
-            ./gradlew :app:testDebugUnitTest --no-daemon
-          fi
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
 
       - name: Build APK (Release Keystore or Debug-Signed Fallback)
         id: build_apk
@@ -112,26 +130,12 @@ jobs:
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
             export KEYSTORE_PATH="${{ github.workspace }}/my-upload-key.jks"
-            if [ -f "./build.sh" ]; then
-              ./build.sh release
-            else
-              ./gradlew :app:assembleRelease --no-daemon
-            fi
-            APK_SRC="app/build/outputs/apk/release/prism-flow-${VERSION_NAME}.apk"
-            if [ ! -f "$APK_SRC" ]; then
-              APK_SRC=$(find app/build/outputs/apk/release -maxdepth 2 -name "*.apk" | head -n 1)
-            fi
+            ./gradlew :app:assembleRelease --no-daemon
+            APK_SRC=$(find app/build/outputs/apk/release -maxdepth 2 -name "*.apk" | head -n 1)
             SIGNING_MODE="Release-signed (Upload Keystore)"
           else
-            if [ -f "./build.sh" ]; then
-              ./build.sh debug
-            else
-              ./gradlew :app:assembleDebug --no-daemon
-            fi
-            APK_SRC="app/build/outputs/apk/debug/prism-flow-${VERSION_NAME}.apk"
-            if [ ! -f "$APK_SRC" ]; then
-              APK_SRC=$(find app/build/outputs/apk/debug -maxdepth 2 -name "*.apk" | head -n 1)
-            fi
+            ./gradlew :app:assembleDebug --no-daemon
+            APK_SRC=$(find app/build/outputs/apk/debug -maxdepth 2 -name "*.apk" | head -n 1)
             SIGNING_MODE="Debug-signed (default project debug keystore)"
           fi
 
